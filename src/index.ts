@@ -1,0 +1,1228 @@
+/**
+ * OpenCode iMessage Remote Control Plugin
+ * 
+ * A plugin that enables remote control of OpenCode via iMessage.
+ * Control your Mac mini from anywhere using your iPhone.
+ * 
+ * @author neal
+ * @version 1.0.0
+ */
+
+import type { Plugin, PluginInput, Hooks, ToolDefinition } from "@opencode-ai/plugin";
+import { z } from "zod";
+
+// Define BunShell type locally since it's not exported via package.json
+interface BunShellOutput {
+  stdout: Buffer;
+  stderr: Buffer;
+  exitCode: number;
+  text(encoding?: BufferEncoding): string;
+  json(): any;
+  arrayBuffer(): ArrayBuffer;
+  bytes(): Uint8Array;
+  blob(): Blob;
+}
+
+interface BunShellPromise extends Promise<BunShellOutput> {
+  quiet(): this;
+  nothrow(): this;
+  text(encoding?: BufferEncoding): Promise<string>;
+}
+
+interface BunShell {
+  (strings: TemplateStringsArray, ...expressions: any[]): BunShellPromise;
+}
+
+// Plugin configuration interface
+interface PluginConfig {
+  allowedSenders: string[];
+  pollInterval: number;
+  commandTimeout: number;
+  debug: boolean;
+}
+
+// iMessage message structure
+interface iMessage {
+  id: string;
+  sender: string;
+  content: string;
+  timestamp: Date;
+  isRead: boolean;
+}
+
+// Authorization option
+interface AuthOption {
+  number: number;
+  label: string;
+  action: string;
+}
+
+// Pending authorization request
+interface PendingAuth {
+  id: string;
+  options: AuthOption[];
+  createdAt: Date;
+  callbackAction: string;
+  description: string;
+}
+
+// Plugin state
+interface PluginState {
+  isListening: boolean;
+  processedMessageIds: Set<string>;
+  lastPollTime: Date | null;
+  pollIntervalId: Timer | null;
+  config: PluginConfig;
+  shell: BunShell | null;
+  pendingAuth: PendingAuth | null;
+  // OpenCode client for AI interaction
+  opencodeClient: any | null;
+  // Session ID for AI conversation
+  sessionID: string | null;
+}
+
+// Default configuration
+const DEFAULT_CONFIG: PluginConfig = {
+  allowedSenders: [],
+  pollInterval: 5000,
+  commandTimeout: 30000,
+  debug: false
+};
+
+// Global plugin state
+let state: PluginState = {
+  isListening: false,
+  processedMessageIds: new Set(),
+  lastPollTime: null,
+  pollIntervalId: null,
+  config: DEFAULT_CONFIG,
+  shell: null,
+  pendingAuth: null,
+  opencodeClient: null,
+  sessionID: null
+};
+
+// Response prefix for all plugin messages
+const RESPONSE_PREFIX = "🤖｜";
+
+// Log file path
+const LOG_FILE = `${process.env.HOME}/.imessage-remote.log`;
+const MAX_LOG_SIZE = 1024 * 1024; // 1MB
+
+/**
+ * Rotate log file if too large
+ */
+function rotateLogIfNeeded(): void {
+  try {
+    const file = Bun.file(LOG_FILE);
+    // Check size synchronously using spawn
+    const result = Bun.spawnSync(["stat", "-f", "%z", LOG_FILE]);
+    if (result.exitCode === 0) {
+      const size = parseInt(result.stdout.toString().trim());
+      if (size > MAX_LOG_SIZE) {
+        // Rename old log
+        Bun.spawnSync(["mv", LOG_FILE, `${LOG_FILE}.old`]);
+      }
+    }
+  } catch {
+    // Ignore rotation errors
+  }
+}
+
+/**
+ * Log with timestamp - writes to both console and file
+ */
+function log(message: string, level: "info" | "warn" | "error" | "debug" = "info"): void {
+  if (level === "debug" && !state.config.debug) return;
+  
+  const timestamp = new Date().toISOString();
+  const prefix = `[${timestamp}][${level.toUpperCase()}]`;
+  const logLine = `${prefix} ${message}`;
+  
+  // Console output
+  console.log(`[iMessage-Remote]${logLine}`);
+  
+  // File output
+  try {
+    rotateLogIfNeeded();
+    const escapedLine = logLine.replace(/'/g, "'\"'\"'");
+    Bun.spawnSync(["sh", "-c", `echo '${escapedLine}' >> "${LOG_FILE}"`]);
+  } catch {
+    // Ignore file write errors
+  }
+}
+
+/**
+ * Get log file path
+ */
+function getLogFilePath(): string {
+  return LOG_FILE;
+}
+
+/**
+ * Read recent log entries
+ */
+function readLogs(lines: number = 100): string {
+  try {
+    const result = Bun.spawnSync(["tail", `-${lines}`, LOG_FILE]);
+    if (result.exitCode === 0) {
+      return result.stdout.toString();
+    }
+    return "无法读取日志文件";
+  } catch (error) {
+    return `读取日志失败: ${error}`;
+  }
+}
+
+/**
+ * Clear log file
+ */
+function clearLogs(): string {
+  try {
+    Bun.spawnSync(["rm", "-f", LOG_FILE, `${LOG_FILE}.old`]);
+    return "日志已清空";
+  } catch (error) {
+    return `清空日志失败: ${error}`;
+  }
+}
+
+/**
+ * Execute AppleScript and return result
+ */
+async function runAppleScript(script: string): Promise<string> {
+  try {
+    const proc = Bun.spawn(["osascript", "-e", script], {
+      stdout: "pipe",
+      stderr: "pipe"
+    });
+    
+    const stdout = await new Response(proc.stdout).text();
+    const stderr = await new Response(proc.stderr).text();
+    const exitCode = await proc.exited;
+    
+    if (exitCode !== 0) {
+      throw new Error(stderr || `AppleScript exited with code ${exitCode}`);
+    }
+    
+    return stdout.trim();
+  } catch (error) {
+    log(`AppleScript execution failed: ${error}`, "error");
+    throw error;
+  }
+}
+
+/**
+ * Extract text from attributedBody BLOB
+ * The BLOB contains a streamtyped format like:
+ * streamtyped@NSAttributedString NSObject NSString+<len><content>iI...
+ * The <len> is a length byte (0x00-0xFF) that we need to skip
+ */
+function extractTextFromAttributedBody(attrBody: Uint8Array | null): string | null {
+  if (!attrBody) return null;
+  
+  try {
+    // Decode as UTF-8
+    const text = new TextDecoder('utf-8', { fatal: false }).decode(attrBody);
+    
+    // Pattern 1: Find content between + and iI, skip first char (length byte)
+    // Format: +<len><content>iI
+    const plusIndex = text.indexOf('+');
+    const iIIndex = text.indexOf('iI');
+    
+    if (plusIndex !== -1 && iIIndex !== -1 && iIIndex > plusIndex + 2) {
+      // Skip the + and the length byte, extract until iI
+      const content = text.substring(plusIndex + 2, iIIndex).trim();
+      if (content.length > 0) {
+        return content;
+      }
+    }
+    
+    // Pattern 2: @NSString+<content>* (alternative format)
+    const match = text.match(/@NSString\+([^*]+)\*/);
+    if (match && match[1]) {
+      return match[1].trim();
+    }
+    
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Get latest iMessage messages from SQLite database
+ * Requires: Full Disk Access permission for Terminal/OpenCode
+ */
+async function getLatestMessages(): Promise<iMessage[]> {
+  const dbPath = `${process.env.HOME}/Library/Messages/chat.db`;
+  log(`Reading messages from database: ${dbPath}`, "debug");
+  
+  try {
+    // Use sqlite3 CLI to query the database
+    // Get both text field and attributedBody for complete message content
+    const proc = Bun.spawn([
+      "sqlite3",
+      dbPath,
+      "-separator",
+      "|||",
+      `
+      SELECT 
+        m.ROWID,
+        h.id,
+        m.text,
+        hex(m.attributedBody),
+        datetime(m.date/1000000000 + 978307200, 'unixepoch', 'localtime'),
+        m.is_read,
+        m.is_from_me
+      FROM message m
+      LEFT JOIN handle h ON m.handle_id = h.ROWID
+      ORDER BY m.date DESC
+      LIMIT 30;
+      `
+    ], {
+      stdout: "pipe",
+      stderr: "pipe"
+    });
+    
+    const stdout = await new Response(proc.stdout).text();
+    const stderr = await new Response(proc.stderr).text();
+    const exitCode = await proc.exited;
+    
+    if (exitCode !== 0) {
+      log(`SQLite error: ${stderr}`, "error");
+      return [];
+    }
+    
+    if (!stdout.trim()) {
+      log("No messages found in database", "debug");
+      return [];
+    }
+    
+    const messages: iMessage[] = [];
+    const lines = stdout.trim().split("\n");
+    log(`Found ${lines.length} messages in database`, "debug");
+    
+    for (const line of lines) {
+      const parts = line.split("|||");
+      if (parts.length >= 7) {
+        const id = parts[0];
+        const sender = parts[1] || "unknown";
+        const text = parts[2] || "";
+        const attributedBodyHex = parts[3] || "";
+        const timestampStr = parts[4];
+        const isRead = parts[5] === "1";
+        const isFromMe = parts[6] === "1";
+        
+        // Determine content: prefer text field, fallback to attributedBody
+        let content = text;
+        if (!content && attributedBodyHex) {
+          // Parse hex to bytes and extract text
+          const bytes = hexToBytes(attributedBodyHex);
+          content = extractTextFromAttributedBody(bytes) || "";
+        }
+        
+        // Skip empty messages
+        if (!content || content.trim().length === 0) continue;
+        
+        // Skip messages sent by this plugin (marked with 🤖｜ prefix)
+        // Use includes() to handle any leading characters
+        if (content.includes(RESPONSE_PREFIX)) continue;
+        
+        // Note: We include both isFromMe=0 and isFromMe=1 messages
+        // because iCloud sync may mark iPhone messages as isFromMe=1
+        // The key filter is the RESPONSE_PREFIX check above
+        
+        messages.push({
+          id,
+          sender,
+          content,
+          timestamp: new Date(timestampStr),
+          isRead
+        });
+      }
+    }
+    
+    return messages;
+  } catch (error) {
+    log(`Failed to get messages: ${error}`, "error");
+    return [];
+  }
+}
+
+/**
+ * Convert hex string to Uint8Array
+ */
+function hexToBytes(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < hex.length; i += 2) {
+    bytes[i / 2] = parseInt(hex.substring(i, i + 2), 16);
+  }
+  return bytes;
+}
+
+/**
+ * Send iMessage reply
+ * All responses must start with 🤖｜
+ */
+async function sendMessage(recipient: string, content: string): Promise<boolean> {
+  log(`Sending message to ${recipient}: ${content.substring(0, 30)}...`, "debug");
+  
+  const prefixedContent = content.startsWith(RESPONSE_PREFIX) 
+    ? content 
+    : RESPONSE_PREFIX + content;
+  
+  const escapedContent = prefixedContent
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, "\\n");
+  
+  const script = `
+    tell application "Messages"
+      set targetService to 1st service whose service type = iMessage
+      set targetBuddy to buddy "${recipient}" of targetService
+      send "${escapedContent}" to targetBuddy
+    end tell
+  `;
+  
+  try {
+    await runAppleScript(script);
+    log(`✅ Message sent to ${recipient}: ${prefixedContent.substring(0, 50)}...`);
+    return true;
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    log(`❌ Failed to send message to ${recipient}: ${errorMsg}`, "error");
+    return false;
+  }
+}
+
+/**
+ * Check if sender is authorized
+ */
+function isAuthorizedSender(sender: string): boolean {
+  // 检查空发送者
+  if (!sender || sender.trim() === "") {
+    log("Empty sender rejected", "warn");
+    return false;
+  }
+  
+  if (state.config.allowedSenders.length === 0) {
+    log("No allowed senders configured - rejecting all messages", "warn");
+    return false;
+  }
+  
+  const isAuthorized = state.config.allowedSenders.some(allowed => {
+    // Normalize: keep alphanumeric, +, @, ., -
+    // Remove only spaces and special characters that might differ
+    const normalizedSender = sender.replace(/[^a-zA-Z0-9+@.\-]/g, "").toLowerCase();
+    const normalizedAllowed = allowed.replace(/[^a-zA-Z0-9+@.\-]/g, "").toLowerCase();
+    
+    // 检查规范化后是否为空
+    if (!normalizedSender || !normalizedAllowed) {
+      return false;
+    }
+    
+    // Match if one contains the other (handles partial matches like email domain)
+    const match = normalizedSender === normalizedAllowed || 
+                  normalizedSender.includes(normalizedAllowed) || 
+                  normalizedAllowed.includes(normalizedSender);
+    
+    if (match) {
+      log(`Sender ${sender} matched allowed sender ${allowed}`, "debug");
+    }
+    
+    return match;
+  });
+  
+  if (!isAuthorized) {
+    log(`Sender ${sender} NOT in allowed list: ${state.config.allowedSenders.join(", ")}`, "warn");
+  }
+  
+  return isAuthorized;
+}
+
+/**
+ * Send message to OpenCode and get AI response
+ * This is the core function for natural language interaction
+ */
+async function sendMessageToOpenCode(userMessage: string): Promise<string> {
+  try {
+    log(`Sending to OpenCode: ${userMessage.substring(0, 50)}...`);
+    
+    // Check if client is available
+    if (!state.opencodeClient) {
+      return "❌ OpenCode 客户端未初始化";
+    }
+    
+    // 检查是否有捕获的 sessionID
+    if (!state.sessionID) {
+      log("No sessionID captured yet", "warn");
+      return "❌ 没有活动的 OpenCode 会话。\n\n请在 OpenCode 桌面端说「开启远程」来激活会话连接。";
+    }
+    
+    log(`Using captured sessionID: ${state.sessionID}`);
+    
+    // Send message to OpenCode session
+    try {
+      // Use session.prompt to send message and get response
+      log(`Sending prompt to session ${state.sessionID}: ${userMessage.substring(0, 30)}...`);
+      
+      const promptResult = await state.opencodeClient.session.prompt({
+        path: { id: state.sessionID },
+        body: {
+          parts: [
+            { type: "text", text: userMessage }
+          ]
+        }
+      });
+      
+      log(`Prompt result type: ${typeof promptResult}`, "debug");
+      log(`Prompt result keys: ${promptResult ? Object.keys(promptResult).join(', ') : 'null'}`, "debug");
+      
+      // 尝试多种可能的返回结构
+      let responseText = "";
+      
+      // 情况1: promptResult.data.parts
+      if (promptResult?.data?.parts) {
+        for (const part of promptResult.data.parts) {
+          if (part.type === "text" && (part as any).text) {
+            responseText += (part as any).text;
+          }
+        }
+      }
+      
+      // 情况2: promptResult.parts
+      if (!responseText && promptResult?.parts) {
+        for (const part of promptResult.parts) {
+          if (part.type === "text" && (part as any).text) {
+            responseText += (part as any).text;
+          }
+        }
+      }
+      
+      // 情况3: promptResult 直接是数组
+      if (!responseText && Array.isArray(promptResult)) {
+        for (const part of promptResult) {
+          if (part.type === "text" && part.text) {
+            responseText += part.text;
+          }
+        }
+      }
+      
+      if (responseText) {
+        log(`Got response: ${responseText.substring(0, 50)}...`);
+        
+        // Truncate if too long
+        if (responseText.length > 4000) {
+          return responseText.substring(0, 4000) + "\n... (回复已截断)";
+        }
+        
+        return responseText;
+      }
+      
+      // 打印完整结果以便调试
+      log(`Full prompt result: ${JSON.stringify(promptResult, null, 2)}`, "debug");
+      
+      return "✅ 消息已发送到 OpenCode，但未收到回复";
+      
+    } catch (promptError) {
+      const errorMsg = promptError instanceof Error ? promptError.message : String(promptError);
+      log(`Prompt error: ${errorMsg}`, "error");
+      
+      // If session not found, reset
+      if (errorMsg.includes("404") || errorMsg.includes("not found") || errorMsg.includes("Unauthorized")) {
+        state.sessionID = null;
+        log("Session invalid, will recapture next time", "warn");
+        return "❌ 会话已过期。请在桌面端说「开启远程」重新连接。";
+      }
+      
+      return `❌ 发送消息失败: ${errorMsg.substring(0, 100)}`;
+    }
+    
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    log(`OpenCode communication error: ${errorMessage}`, "error");
+    return `❌ 通信错误: ${errorMessage.substring(0, 100)}`;
+  }
+}
+
+/**
+ * Execute shell command (for special commands starting with $)
+ */
+async function executeShellCommand(command: string): Promise<string> {
+  const dangerousPatterns = [
+    /rm\s+-rf\s+\//,
+    /mkfs/,
+    /dd\s+if=/,
+    />\s*\/dev\//,
+    /:\(\)\{\s*:\|:\s*&\s*\};\s*:/,
+    /curl.*\|\s*(ba)?sh/,
+    /wget.*\|\s*(ba)?sh/
+  ];
+  
+  for (const pattern of dangerousPatterns) {
+    if (pattern.test(command)) {
+      return "⚠️ 危险命令已被阻止执行";
+    }
+  }
+  
+  try {
+    log(`Executing shell: ${command}`);
+    
+    const proc = Bun.spawn(["bash", "-c", command], {
+      stdout: "pipe",
+      stderr: "pipe"
+    });
+    
+    const stdout = await new Response(proc.stdout).text();
+    const stderr = await new Response(proc.stderr).text();
+    const exitCode = await proc.exited;
+    
+    let result = stdout;
+    if (stderr && exitCode !== 0) {
+      result = stderr;
+    }
+    
+    if (result.length > 4000) {
+      return result.substring(0, 4000) + "\n... (输出已截断)";
+    }
+    
+    return result || "✅ 命令执行完成（无输出）";
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    log(`Shell execution error: ${errorMessage}`, "error");
+    return `❌ 执行错误: ${errorMessage}`;
+  }
+}
+
+// ============================================
+// 远程授权系统
+// ============================================
+
+/**
+ * 发送授权请求到用户手机
+ */
+async function sendAuthRequest(
+  description: string,
+  options: AuthOption[],
+  recipient: string
+): Promise<string> {
+  const authId = `auth_${Date.now()}`;
+  
+  // 保存待处理的授权
+  state.pendingAuth = {
+    id: authId,
+    options,
+    createdAt: new Date(),
+    callbackAction: "pending",
+    description
+  };
+  
+  // 构建消息
+  let message = `需要授权：${description}\n\n`;
+  for (const opt of options) {
+    message += `[${opt.number}] ${opt.label}\n`;
+  }
+  message += "\n请回复数字";
+  
+  // 发送消息
+  const success = await sendMessage(recipient, message);
+  
+  if (success) {
+    log(`Auth request sent: ${authId}`);
+    return `✅ 授权请求已发送，等待回复...`;
+  } else {
+    state.pendingAuth = null;
+    return `❌ 发送授权请求失败`;
+  }
+}
+
+/**
+ * 解析授权响应（纯数字）
+ */
+function parseAuthResponse(content: string): number | null {
+  const trimmed = content.trim();
+  const match = trimmed.match(/^(\d+)$/);
+  if (match) {
+    return parseInt(match[1]);
+  }
+  return null;
+}
+
+/**
+ * 执行授权操作
+ */
+async function executeAuthAction(optionNumber: number): Promise<string> {
+  if (!state.pendingAuth) {
+    return "❌ 没有待处理的授权请求";
+  }
+  
+  const option = state.pendingAuth.options.find(o => o.number === optionNumber);
+  if (!option) {
+    return `❌ 无效选项 [${optionNumber}]，请回复有效数字`;
+  }
+  
+  log(`Executing auth action: [${optionNumber}] ${option.label}`);
+  
+  let result: string;
+  
+  switch (option.action) {
+    case "backup_install":
+      result = await backupAndInstallPlugin();
+      break;
+    case "backup":
+      result = await backupConfig();
+      break;
+    case "status":
+      result = getStatus();
+      break;
+    case "cancel":
+      result = "操作已取消";
+      break;
+    case "debug_on":
+      state.config.debug = true;
+      result = "✅ 调试模式已开启";
+      break;
+    case "debug_off":
+      state.config.debug = false;
+      result = "✅ 调试模式已关闭";
+      break;
+    case "clear_logs":
+      result = clearLogs();
+      break;
+    case "view_logs":
+      result = readLogs(20);
+      break;
+    default:
+      result = `执行: ${option.label}`;
+  }
+  
+  // 清除待处理授权
+  state.pendingAuth = null;
+  
+  return result;
+}
+
+/**
+ * 备份并安装插件
+ */
+async function backupAndInstallPlugin(): Promise<string> {
+  const configPath = `${process.env.HOME}/.config/opencode/opencode.jsonc`;
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-").substring(0, 19);
+  const backupPath = `${configPath}.bak.${timestamp}`;
+  
+  try {
+    // 备份
+    Bun.spawnSync(["cp", configPath, backupPath]);
+    log(`Config backed up to: ${backupPath}`);
+    
+    // 读取当前配置
+    const configFile = Bun.file(configPath);
+    const configText = await configFile.text();
+    
+    // 检查是否已安装
+    if (configText.includes("opencode-imessage-remote")) {
+      return `✅ 插件已在配置中\n备份: ${backupPath}`;
+    }
+    
+    // 添加插件到配置 - 使用环境变量获取路径
+    const pluginPath = `file://${process.env.HOME}/opencode-imessage-remote`;
+    let newConfig = configText;
+    
+    // 查找 plugin 数组并添加
+    if (configText.includes('"plugin":')) {
+      // 在 plugin 数组中添加
+      newConfig = configText.replace(
+        /"plugin":\s*\[([^\]]*)\]/,
+        `"plugin": [$1, "${pluginPath}"]`
+      );
+    } else {
+      // 添加 plugin 配置
+      newConfig = configText.replace(
+        /"disabled_providers":\s*\[\]/,
+        `"disabled_providers": [],\n  "plugin": ["${pluginPath}"]`
+      );
+    }
+    
+    // 写入新配置
+    await Bun.write(configPath, newConfig);
+    log(`Plugin added to config`);
+    
+    return `✅ 已备份并安装\n备份: ${backupPath}\n请重启 OpenCode Desktop`;
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    log(`Backup and install failed: ${errorMsg}`, "error");
+    return `❌ 操作失败: ${errorMsg}`;
+  }
+}
+
+/**
+ * 仅备份配置
+ */
+async function backupConfig(): Promise<string> {
+  const configPath = `${process.env.HOME}/.config/opencode/opencode.jsonc`;
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-").substring(0, 19);
+  const backupPath = `${configPath}.bak.${timestamp}`;
+  
+  try {
+    Bun.spawnSync(["cp", configPath, backupPath]);
+    log(`Config backed up to: ${backupPath}`);
+    return `✅ 配置已备份\n${backupPath}`;
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    return `❌ 备份失败: ${errorMsg}`;
+  }
+}
+
+/**
+ * 检查是否是授权响应
+ */
+function checkAuthResponse(content: string): boolean {
+  // 如果有待处理的授权，且收到的是数字
+  if (state.pendingAuth) {
+    const num = parseAuthResponse(content);
+    return num !== null;
+  }
+  return false;
+}
+
+/**
+ * Process a single message
+ */
+async function processMessage(message: iMessage): Promise<void> {
+  // 检查是否已处理
+  if (state.processedMessageIds.has(message.id)) {
+    log(`Message ${message.id} already processed, skipping`, "debug");
+    return;
+  }
+  
+  // 标记为已处理
+  state.processedMessageIds.add(message.id);
+  log(`Processing message ${message.id} from ${message.sender}`, "debug");
+  
+  // 检查发送者授权
+  if (!isAuthorizedSender(message.sender)) {
+    log(`Unauthorized sender blocked: ${message.sender}`, "warn");
+    return;
+  }
+  
+  // 检查空消息
+  if (!message.content.trim()) {
+    log(`Empty message from ${message.sender}, skipping`, "debug");
+    return;
+  }
+  
+  // 跳过插件自己发送的消息（包含 🤖｜ 前缀）
+  if (message.content.includes(RESPONSE_PREFIX)) {
+    log(`Skipping plugin message from ${message.sender}`, "debug");
+    return;
+  }
+  
+  log(`Processing message from ${message.sender}: ${message.content.substring(0, 50)}...`);
+  
+  const content = message.content.trim();
+  const contentLower = content.toLowerCase();
+  
+  // 优先检查授权响应（纯数字）
+  if (checkAuthResponse(content)) {
+    const optionNum = parseAuthResponse(content);
+    if (optionNum !== null) {
+      log(`Auth response received: [${optionNum}]`);
+      const result = await executeAuthAction(optionNum);
+      await sendMessage(message.sender, result);
+      return;
+    }
+  }
+  
+  // 检查停止监听关键词（全部小写匹配）
+  if (contentLower.includes("关闭远程") || 
+      contentLower.includes("停止监听") || 
+      contentLower.includes("关闭imessage遥控")) {
+    log(`Stop command detected from ${message.sender}`);
+    await stopListening();
+    await sendMessage(message.sender, "已停止远程监听");
+    return;
+  }
+  
+  // 检查授权请求命令
+  if (contentLower.includes("请求授权") || contentLower.includes("发送授权")) {
+    const options: AuthOption[] = [
+      { number: 1, label: "备份配置并安装插件", action: "backup_install" },
+      { number: 2, label: "仅备份配置", action: "backup" },
+      { number: 3, label: "查看状态", action: "status" },
+      { number: 4, label: "取消", action: "cancel" }
+    ];
+    const result = await sendAuthRequest("插件安装", options, message.sender);
+    await sendMessage(message.sender, result);
+    return;
+  }
+  
+  // 核心功能：与 OpenCode 对话
+  // 如果消息以 $ 开头，执行 shell 命令
+  // 否则，发送给 OpenCode 进行对话
+  let result: string;
+  
+  if (content.startsWith("$") && content.length > 1) {
+    // Shell 命令模式：$ ls -la
+    const shellCommand = content.substring(1).trim();
+    log(`Shell mode: ${shellCommand}`);
+    result = await executeShellCommand(shellCommand);
+  } else {
+    // 对话模式：直接与 OpenCode 对话
+    log(`Chat mode: ${content}`);
+    result = await sendMessageToOpenCode(content);
+  }
+  
+  await sendMessage(message.sender, result);
+}
+
+/**
+ * Poll for new messages
+ */
+async function pollMessages(): Promise<void> {
+  if (!state.isListening) {
+    log("Poll called but not listening, skipping", "debug");
+    return;
+  }
+  
+  log("Polling for new messages...", "debug");
+  
+  try {
+    const messages = await getLatestMessages();
+    log(`Found ${messages.length} messages to process`, "debug");
+    
+    let processedCount = 0;
+    for (const message of messages) {
+      await processMessage(message);
+      processedCount++;
+    }
+    
+    state.lastPollTime = new Date();
+    
+    if (processedCount > 0) {
+      log(`Processed ${processedCount} messages in this poll`, "debug");
+    }
+    
+    // 清理过期的消息 ID（保留最近 1000 条）
+    if (state.processedMessageIds.size > 1000) {
+      const ids = Array.from(state.processedMessageIds);
+      state.processedMessageIds = new Set(ids.slice(-1000));
+      log("Cleaned up old message IDs, keeping last 1000", "debug");
+    }
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    log(`Polling error: ${errorMsg}`, "error");
+  }
+}
+
+/**
+ * Start listening for iMessage commands
+ */
+async function startListening(): Promise<string> {
+  if (state.isListening) {
+    log("Start requested but already listening", "warn");
+    return "⚠️ 监听已在运行中";
+  }
+  
+  if (state.config.allowedSenders.length === 0) {
+    log("Start failed: no allowed senders configured", "error");
+    return "❌ 请先配置允许发送者的手机号或 Apple ID";
+  }
+  
+  state.isListening = true;
+  state.lastPollTime = new Date();
+  
+  log(`Starting listening - interval: ${state.config.pollInterval}ms, senders: ${state.config.allowedSenders.join(", ")}`);
+  
+  state.pollIntervalId = setInterval(() => pollMessages(), state.config.pollInterval);
+  
+  await pollMessages();
+  
+  log("✅ Listening started successfully");
+  return `✅ 已开始监听 iMessage 远程指令\n` +
+         `📱 允许发送者: ${state.config.allowedSenders.join(", ")}\n` +
+         `⏱️ 轮询间隔: ${state.config.pollInterval / 1000}秒\n` +
+         `💬 对话模式：直接发送消息与 OpenCode 对话\n` +
+         `🔧 Shell 模式：$命令（如 $ls -la）`;
+}
+
+/**
+ * Stop listening for iMessage commands
+ */
+async function stopListening(): Promise<string> {
+  if (!state.isListening) {
+    log("Stop requested but not listening", "warn");
+    return "⚠️ 监听未在运行";
+  }
+  
+  state.isListening = false;
+  
+  if (state.pollIntervalId) {
+    clearInterval(state.pollIntervalId);
+    state.pollIntervalId = null;
+  }
+  
+  // Clear session
+  state.sessionID = null;
+  
+  log("✅ Stopped listening");
+  return "✅ 已停止监听 iMessage 远程指令";
+}
+
+/**
+ * Get current status
+ */
+function getStatus(): string {
+  return `📋 iMessage 远程控制状态\n` +
+         `━━━━━━━━━━━━━━━━━━━━\n` +
+         `状态: ${state.isListening ? "🟢 监听中" : "🔴 待机"}\n` +
+         `会话: ${state.sessionID ? "🟢 已连接" : "⚪ 未创建"}\n` +
+         `允许发送者: ${state.config.allowedSenders.length > 0 ? state.config.allowedSenders.join(", ") : "未配置"}\n` +
+         `轮询间隔: ${state.config.pollInterval / 1000}秒\n` +
+         `上次轮询: ${state.lastPollTime ? state.lastPollTime.toLocaleString() : "无"}\n` +
+         `已处理消息: ${state.processedMessageIds.size}条\n` +
+         `调试模式: ${state.config.debug ? "开启" : "关闭"}\n` +
+         `日志文件: ${LOG_FILE}`;
+}
+
+/**
+ * Update configuration
+ */
+function updateConfig(newConfig: Partial<PluginConfig>): void {
+  if (newConfig.allowedSenders) {
+    state.config.allowedSenders = newConfig.allowedSenders;
+  }
+  if (newConfig.pollInterval !== undefined) {
+    state.config.pollInterval = newConfig.pollInterval;
+  }
+  if (newConfig.commandTimeout !== undefined) {
+    state.config.commandTimeout = newConfig.commandTimeout;
+  }
+  if (typeof newConfig.debug === "boolean") {
+    state.config.debug = newConfig.debug;
+  }
+  
+  log(`Config updated: ${JSON.stringify(state.config)}`);
+}
+
+/**
+ * Define tools for OpenCode
+ */
+function defineTools(): Record<string, ToolDefinition> {
+  return {
+    "imessage-remote-start": {
+      description: "开始监听 iMessage 远程指令。在 OpenCode 中输入 '开启远程'、'启动监听' 或 '开始 iMessage 遥控' 触发。",
+      args: {
+        sender: z.string().optional().describe("添加允许发送者的手机号或 Apple ID（可选）")
+      },
+      async execute(args: { sender?: string }) {
+        if (args.sender) {
+          if (!state.config.allowedSenders.includes(args.sender)) {
+            state.config.allowedSenders.push(args.sender);
+          }
+        }
+        
+        return await startListening();
+      }
+    },
+    
+    "imessage-remote-stop": {
+      description: "停止监听 iMessage 远程指令。在 OpenCode 中输入 '关闭远程'、'停止监听' 或 '关闭 iMessage 遥控' 触发。",
+      args: {},
+      async execute() {
+        return await stopListening();
+      }
+    },
+    
+    "imessage-remote-status": {
+      description: "查看 iMessage 远程控制状态",
+      args: {},
+      async execute() {
+        return getStatus();
+      }
+    },
+    
+    "imessage-remote-config": {
+      description: "配置 iMessage 远程控制参数",
+      args: {
+        senders: z.array(z.string()).optional().describe("允许发送者的手机号或 Apple ID 列表"),
+        pollInterval: z.number().optional().describe("轮询间隔（毫秒）"),
+        debug: z.boolean().optional().describe("启用调试日志")
+      },
+      async execute(args: { senders?: string[]; pollInterval?: number; debug?: boolean }) {
+        updateConfig({
+          allowedSenders: args.senders,
+          pollInterval: args.pollInterval,
+          debug: args.debug
+        });
+        return `✅ 配置已更新\n${getStatus()}`;
+      }
+    },
+    
+    "imessage-remote-test-send": {
+      description: "测试发送 iMessage 消息",
+      args: {
+        recipient: z.string().describe("接收者手机号或 Apple ID"),
+        message: z.string().describe("消息内容")
+      },
+      async execute(args: { recipient: string; message: string }) {
+        const success = await sendMessage(args.recipient, args.message);
+        return success 
+          ? `✅ 消息已发送至 ${args.recipient}`
+          : `❌ 消息发送失败`;
+      }
+    },
+    
+    "imessage-remote-logs": {
+      description: "查看插件日志，用于调试和问题排查",
+      args: {
+        lines: z.number().optional().describe("显示最后 N 行日志，默认 50"),
+        level: z.enum(["all", "info", "warn", "error", "debug"]).optional().describe("过滤日志级别，默认 all")
+      },
+      async execute(args: { lines?: number; level?: string }) {
+        const lines = args.lines || 50;
+        const logs = readLogs(lines);
+        
+        if (args.level && args.level !== "all") {
+          const filtered = logs.split("\n")
+            .filter(line => line.includes(`[${args.level!.toUpperCase()}]`))
+            .join("\n");
+          return `📋 最近 ${lines} 条 ${args.level} 日志:\n${filtered || "无匹配日志"}`;
+        }
+        
+        return `📋 最近 ${lines} 条日志:\n${logs || "日志文件为空"}`;
+      }
+    },
+    
+    "imessage-remote-clear-logs": {
+      description: "清空插件日志文件",
+      args: {},
+      async execute() {
+        return clearLogs();
+      }
+    },
+    
+    "imessage-remote-debug": {
+      description: "启用/禁用调试模式，调试模式会输出更详细的日志",
+      args: {
+        enabled: z.boolean().describe("true 启用调试，false 禁用调试")
+      },
+      async execute(args: { enabled: boolean }) {
+        state.config.debug = args.enabled;
+        log(`Debug mode ${args.enabled ? "enabled" : "disabled"}`);
+        return `✅ 调试模式已${args.enabled ? "启用" : "禁用"}\n日志文件: ${LOG_FILE}`;
+      }
+    }
+  };
+}
+
+/**
+ * Check chat message for trigger keywords
+ */
+function checkMessageTriggers(content: string): "start" | "stop" | null {
+  const normalized = content.toLowerCase().trim();
+  
+  // 启动关键词（全部小写匹配）
+  if (normalized.includes("开启远程") || 
+      normalized.includes("启动监听") || 
+      normalized.includes("开始imessage遥控")) {
+    return "start";
+  }
+  
+  // 停止关键词（全部小写匹配）
+  if (normalized.includes("关闭远程") || 
+      normalized.includes("停止监听") || 
+      normalized.includes("关闭imessage遥控")) {
+    return "stop";
+  }
+  
+  return null;
+}
+
+/**
+ * Main plugin export
+ */
+const imessageRemotePlugin: Plugin = async (input) => {
+  const { client, project, directory, worktree, serverUrl, $ } = input;
+  
+  // Store client and shell reference
+  state.shell = $;
+  state.opencodeClient = client;
+  
+  log(`Plugin initialized for project: ${directory}`);
+  
+  // Load configuration from file if exists
+  // Priority: 1. Project config 2. User home config
+  try {
+    // First try project-level config
+    let configPath = `${directory}/.imessage-remote.json`;
+    let file = Bun.file(configPath);
+    
+    // If not found, try user home config
+    if (!(await file.exists())) {
+      configPath = `${process.env.HOME}/.imessage-remote.json`;
+      file = Bun.file(configPath);
+    }
+    
+    if (await file.exists()) {
+      // Read and parse JSONC (JSON with comments)
+      const content = await file.text();
+      const cleaned = content
+        .replace(/\/\/.*$/gm, '')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/,(\s*[}\]])/g, '$1');
+      const config = JSON.parse(cleaned);
+      updateConfig(config);
+      log(`Loaded config from ${configPath}`);
+    }
+  } catch (error) {
+    log(`No config file found, using defaults`, "debug");
+  }
+  
+  // Return hooks
+  const hooks: Hooks = {
+    // Provide tools
+    tool: defineTools(),
+    
+    // Chat message hook - detect trigger keywords and capture sessionID
+    "chat.message": async (input, output) => {
+      // 捕获 sessionID
+      if (input.sessionID) {
+        state.sessionID = input.sessionID;
+        log(`Captured sessionID: ${input.sessionID}`, "debug");
+      }
+      
+      // Get message content from parts
+      let content = "";
+      for (const part of output.parts) {
+        if (part.type === "text") {
+          content += (part as any).text || "";
+        }
+      }
+      
+      const trigger = checkMessageTriggers(content);
+      
+      if (trigger === "start") {
+        log("Start trigger detected in chat message");
+        // Start listening silently
+        await startListening();
+      } else if (trigger === "stop") {
+        log("Stop trigger detected in chat message");
+        await stopListening();
+      }
+    },
+    
+    // Event hook
+    event: async (input) => {
+      if (input.event.type === "session.idle") {
+        log("Session idle", "debug");
+      }
+    }
+  };
+  
+  return hooks;
+};
+
+// 只导出 default 插件函数和类型定义
+// 不要导出任何字符串常量或函数，否则 OpenCode 会尝试调用它们
+export default imessageRemotePlugin;
+export type { PluginConfig, iMessage, PluginState };
