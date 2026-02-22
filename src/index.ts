@@ -789,7 +789,13 @@ async function processMessage(message: iMessage): Promise<void> {
   
   log(`Processing message from ${message.sender}: ${message.content.substring(0, 50)}...`);
   
-  const content = message.content.trim();
+  // 清理消息内容：移除乱码和非打印字符
+  const content = message.content
+    .trim()
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, '') // 移除控制字符
+    .replace(/\uFFFD/g, '') // 移除替换字符
+    .replace(/[^\x20-\x7E\u4E00-\u9FFF\u3000-\u303F\uFF00-\uFFEF]/g, ''); // 保留 ASCII、中文、日韩文
+  
   const contentLower = content.toLowerCase();
   
   // 优先检查授权响应（纯数字）
