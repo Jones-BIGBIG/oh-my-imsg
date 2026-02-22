@@ -443,57 +443,80 @@ function isAuthorizedSender(sender: string): boolean {
 /**
  * Call Modal GLM-5 API directly (fallback when TUI API is unauthorized)
  */
-async function callModalAPI(userMessage: string): Promise<string> {
+async function callModalAPI(userMessage: string, retries: number = 3): Promise<string> {
   const API_URL = "https://api.us-west-2.modal.direct/v1/chat/completions";
   const API_KEY = "modalresearch_mbjfzzVTDtP_n7dMWGnR26qs-Ze4UKbAo5ZxkCxCy-g";
   const MODEL = "zai-org/GLM-5-FP8";
   
-  try {
-    log(`Calling Modal API directly for: ${userMessage.substring(0, 30)}...`);
-    
-    const response = await fetch(API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${API_KEY}`
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        messages: [
-          {
-            role: "system",
-            content: "你是一个远程助手机器人。用户通过 iMessage 远程发送命令，你需要简洁地回答问题或执行任务。回复要简短，适合手机阅读。"
-          },
-          {
-            role: "user",
-            content: userMessage
-          }
-        ],
-        max_tokens: 500
-      })
-    });
-    
-    if (!response.ok) {
-      const errorText = await response.text();
-      log(`Modal API error: ${response.status} - ${errorText}`, "error");
-      return `❌ API 错误: ${response.status}`;
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      log(`Calling Modal API (attempt ${attempt}/${retries}): ${userMessage.substring(0, 30)}...`);
+      
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000);
+      
+      const response = await fetch(API_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${API_KEY}`,
+          "Connection": "keep-alive"
+        },
+        body: JSON.stringify({
+          model: MODEL,
+          messages: [
+            {
+              role: "system",
+              content: "你是一个远程助手机器人。用户通过 iMessage 远程发送命令，你需要简洁地回答问题或执行任务。回复要简短，适合手机阅读。"
+            },
+            {
+              role: "user",
+              content: userMessage
+            }
+          ],
+          max_tokens: 500
+        }),
+        signal: controller.signal
+      });
+      
+      clearTimeout(timeoutId);
+      
+      if (!response.ok) {
+        const errorText = await response.text();
+        log(`Modal API error: ${response.status} - ${errorText}`, "error");
+        if (attempt < retries) {
+          log(`Retrying in 2 seconds...`);
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          continue;
+        }
+        return `❌ API 错误: ${response.status}`;
+      }
+      
+      const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+      const content = data.choices?.[0]?.message?.content;
+      
+      if (content) {
+        log(`Modal API response: ${content.substring(0, 50)}...`);
+        return content;
+      }
+      
+      return "❌ API 返回空响应";
+      
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      log(`Modal API call failed (attempt ${attempt}): ${errorMessage}`, "error");
+      
+      if (attempt < retries) {
+        log(`Retrying in 2 seconds...`);
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        continue;
+      }
+      
+      return `❌ API 调用失败: ${errorMessage.substring(0, 50)}`;
     }
-    
-    const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
-    const content = data.choices?.[0]?.message?.content;
-    
-    if (content) {
-      log(`Modal API response: ${content.substring(0, 50)}...`);
-      return content;
-    }
-    
-    return "❌ API 返回空响应";
-    
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    log(`Modal API call failed: ${errorMessage}`, "error");
-    return `❌ API 调用失败: ${errorMessage.substring(0, 100)}`;
   }
+  
+  return "❌ API 调用失败: 超过重试次数";
 }
 
 /**
