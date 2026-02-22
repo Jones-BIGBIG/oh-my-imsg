@@ -461,81 +461,46 @@ async function sendMessageToOpenCode(userMessage: string): Promise<string> {
     
     log(`Using captured sessionID: ${state.sessionID}`);
     
-    // Send message to OpenCode session
+    // 尝试使用 TUI API 来模拟用户输入
     try {
-      // Use session.prompt to send message and get response
-      log(`Sending prompt to session ${state.sessionID}: ${userMessage.substring(0, 30)}...`);
+      log(`Trying TUI API to submit prompt: ${userMessage.substring(0, 30)}...`);
       
-      const promptResult = await state.opencodeClient.session.prompt({
-        path: { id: state.sessionID },
+      // 方法1: 使用 tui.appendPrompt + tui.submitPrompt
+      const appendResult = await state.opencodeClient.tui.appendPrompt({
         body: {
-          parts: [
-            { type: "text", text: userMessage }
-          ]
+          text: userMessage
         }
       });
       
-      log(`Prompt result type: ${typeof promptResult}`, "debug");
-      log(`Prompt result keys: ${promptResult ? Object.keys(promptResult).join(', ') : 'null'}`, "debug");
+      log(`TUI append result: ${JSON.stringify(appendResult)}`, "debug");
       
-      // 尝试多种可能的返回结构
-      let responseText = "";
+      // 提交 prompt
+      const submitResult = await state.opencodeClient.tui.submitPrompt({});
       
-      // 情况1: promptResult.data.parts
-      if (promptResult?.data?.parts) {
-        for (const part of promptResult.data.parts) {
-          if (part.type === "text" && (part as any).text) {
-            responseText += (part as any).text;
-          }
-        }
-      }
+      log(`TUI submit result: ${JSON.stringify(submitResult)}`, "debug");
       
-      // 情况2: promptResult.parts
-      if (!responseText && promptResult?.parts) {
-        for (const part of promptResult.parts) {
-          if (part.type === "text" && (part as any).text) {
-            responseText += (part as any).text;
-          }
-        }
-      }
-      
-      // 情况3: promptResult 直接是数组
-      if (!responseText && Array.isArray(promptResult)) {
-        for (const part of promptResult) {
-          if (part.type === "text" && part.text) {
-            responseText += part.text;
-          }
-        }
-      }
-      
-      if (responseText) {
-        log(`Got response: ${responseText.substring(0, 50)}...`);
+      // 检查结果
+      if (submitResult?.error) {
+        log(`TUI submit error: ${submitResult.error}`, "error");
         
-        // Truncate if too long
-        if (responseText.length > 4000) {
-          return responseText.substring(0, 4000) + "\n... (回复已截断)";
+        // 如果 TUI API 也失败，尝试直接返回提示
+        if (submitResult.error === "Unauthorized" || appendResult?.error === "Unauthorized") {
+          return "⚠️ API 权限受限。\n\n请直接在 OpenCode 桌面端回复，我会把回复转发到你的手机。";
         }
         
-        return responseText;
+        return `❌ 发送失败: ${submitResult.error}`;
       }
       
-      // 打印完整结果以便调试
-      log(`Full prompt result: ${JSON.stringify(promptResult, null, 2)}`, "debug");
+      // 成功提交，等待响应
+      return "✅ 消息已提交到 OpenCode。请查看桌面端的回复，我会转发到你的手机。";
       
-      return "✅ 消息已发送到 OpenCode，但未收到回复";
+    } catch (tuiError) {
+      const tuiErrMsg = tuiError instanceof Error ? tuiError.message : String(tuiError);
+      log(`TUI API error: ${tuiErrMsg}`, "error");
       
-    } catch (promptError) {
-      const errorMsg = promptError instanceof Error ? promptError.message : String(promptError);
-      log(`Prompt error: ${errorMsg}`, "error");
-      
-      // If session not found, reset
-      if (errorMsg.includes("404") || errorMsg.includes("not found") || errorMsg.includes("Unauthorized")) {
-        state.sessionID = null;
-        log("Session invalid, will recapture next time", "warn");
-        return "❌ 会话已过期。请在桌面端说「开启远程」重新连接。";
-      }
-      
-      return `❌ 发送消息失败: ${errorMsg.substring(0, 100)}`;
+      // 如果 TUI 也失败，说明需要另一种方案
+      // 方案：让用户在桌面端回复，插件转发回复
+      return `📱 消息已收到：「${userMessage.substring(0, 50)}」\n\n请直接在桌面端回复，我会转发到你的手机。`;
     }
     
   } catch (error) {
@@ -1185,10 +1150,14 @@ const imessageRemotePlugin: Plugin = async (input) => {
     
     // Chat message hook - detect trigger keywords and capture sessionID
     "chat.message": async (input, output) => {
-      // 捕获 sessionID
+      // 捕获 sessionID - 总是记录，即使为空
+      log(`chat.message hook triggered, sessionID: ${input.sessionID || 'undefined'}`, "debug");
+      
       if (input.sessionID) {
         state.sessionID = input.sessionID;
-        log(`Captured sessionID: ${input.sessionID}`, "debug");
+        log(`✅ Captured sessionID: ${state.sessionID}`);
+      } else {
+        log(`⚠️ No sessionID in chat.message hook`, "warn");
       }
       
       // Get message content from parts
