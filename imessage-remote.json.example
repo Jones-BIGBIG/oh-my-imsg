@@ -1,0 +1,17 @@
+{
+  "allowedSenders": [
+    "+8613800138000",
+    "your@email.com"
+  ],
+  
+  "pollInterval": 5000,
+  "commandTimeout": 30000,
+  "debug": false,
+  
+  "llm": {
+    "baseURL": "https://api.openai.com/v1",
+    "apiKey": "sk-your-api-key-here",
+    "model": "gpt-4o-mini",
+    "maxTokens": 500
+  }
+}

@@ -159,9 +159,56 @@ Mac：✅ 已备份并安装
   "commandTimeout": 30000,
   
   // 启用调试日志
-  "debug": false
+  "debug": false,
+  
+  // LLM API 配置（可选，用于自然语言对话）
+  // 支持 OpenAI 兼容的 API
+  "llm": {
+    "baseURL": "https://api.openai.com/v1",
+    "apiKey": "sk-xxx",
+    "model": "gpt-4o-mini",
+    "maxTokens": 500
+  }
 }
 ```
+
+#### 🔌 LLM API 配置说明
+
+插件支持任何 **OpenAI 兼容 API**，包括：
+
+| 提供商 | baseURL | model 示例 |
+|--------|---------|-----------|
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini`, `gpt-4o` |
+| Claude (OpenRouter) | `https://openrouter.ai/api/v1` | `anthropic/claude-3-haiku` |
+| Gemini (OpenRouter) | `https://openrouter.ai/api/v1` | `google/gemini-pro` |
+| 本地 Ollama | `http://localhost:11434/v1` | `llama3`, `mistral` |
+| 其他 OpenAI 兼容服务 | - | - |
+
+**为什么需要配置 LLM API？**
+
+OpenCode 插件 API 有安全限制，无法使用内置模型。因此需要配置外部 API 来支持自然语言对话功能。
+
+**如果只使用 Shell 命令：**
+
+不需要配置 `llm` 字段。使用 `$` 前缀的 Shell 命令不需要 LLM API：
+```
+$ ls -la
+$ pwd
+$ docker ps
+```
+
+#### 🛠️ 支持的 API 错误处理
+
+插件会自动处理以下错误：
+
+| 错误码 | 处理方式 |
+|--------|----------|
+| 429 (Rate Limit) | 自动重试，等待后再次请求 |
+| 401 (Unauthorized) | 提示 API Key 无效 |
+| 402 (Payment Required) | 提示余额不足 |
+| 404 (Not Found) | 提示模型或 API 地址错误 |
+| 5xx (Server Error) | 自动重试 3 次 |
+| Timeout | 30 秒超时，自动重试 |
 
 ### 🔑 权限设置
 
@@ -436,9 +483,31 @@ Edit `~/.imessage-remote.json`:
   "commandTimeout": 30000,
   
   // Enable debug logging
-  "debug": false
+  "debug": false,
+  
+  // LLM API configuration (optional, for natural language chat)
+  // Supports OpenAI-compatible APIs
+  "llm": {
+    "baseURL": "https://api.openai.com/v1",
+    "apiKey": "sk-xxx",
+    "model": "gpt-4o-mini",
+    "maxTokens": 500
+  }
 }
 ```
+
+### LLM API Configuration
+
+The plugin supports any **OpenAI-compatible API**:
+
+| Provider | baseURL | model example |
+|----------|---------|---------------|
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini`, `gpt-4o` |
+| Claude (OpenRouter) | `https://openrouter.ai/api/v1` | `anthropic/claude-3-haiku` |
+| Gemini (OpenRouter) | `https://openrouter.ai/api/v1` | `google/gemini-pro` |
+| Local Ollama | `http://localhost:11434/v1` | `llama3`, `mistral` |
+
+**Note**: OpenCode plugin API has security restrictions that prevent using built-in models. External API is required for natural language chat. Shell commands (prefixed with `$`) work without LLM API.
 
 ### Per-Project Configuration
 

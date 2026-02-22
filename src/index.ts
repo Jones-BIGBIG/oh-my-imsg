@@ -39,6 +39,13 @@ interface PluginConfig {
   pollInterval: number;
   commandTimeout: number;
   debug: boolean;
+  // LLM API configuration (OpenAI compatible)
+  llm?: {
+    baseURL: string;      // API base URL (e.g., "https://api.openai.com/v1")
+    apiKey: string;       // API key
+    model: string;        // Model name (e.g., "gpt-4", "claude-3-opus")
+    maxTokens?: number;   // Max tokens for response
+  };
 }
 
 // iMessage message structure
@@ -441,16 +448,21 @@ function isAuthorizedSender(sender: string): boolean {
 }
 
 /**
- * Call Modal GLM-5 API directly (fallback when TUI API is unauthorized)
+ * Call LLM API (OpenAI compatible)
+ * Reads configuration from ~/.imessage-remote.json
  */
-async function callModalAPI(userMessage: string, retries: number = 3): Promise<string> {
-  const API_URL = "https://api.us-west-2.modal.direct/v1/chat/completions";
-  const API_KEY = "modalresearch_mbjfzzVTDtP_n7dMWGnR26qs-Ze4UKbAo5ZxkCxCy-g";
-  const MODEL = "zai-org/GLM-5-FP8";
+async function callLLMAPI(userMessage: string, retries: number = 3): Promise<string> {
+  // Check if LLM is configured
+  if (!state.config.llm) {
+    return "❌ LLM API 未配置。\n\n请在 ~/.imessage-remote.json 中添加:\n\"llm\": {\"baseURL\": \"...\", \"apiKey\": \"...\", \"model\": \"...\"}";
+  }
+  
+  const { baseURL, apiKey, model, maxTokens = 500 } = state.config.llm;
+  const API_URL = `${baseURL}/chat/completions`;
   
   for (let attempt = 1; attempt <= retries; attempt++) {
     try {
-      log(`Calling Modal API (attempt ${attempt}/${retries}): ${userMessage.substring(0, 30)}...`);
+      log(`Calling LLM API (attempt ${attempt}/${retries}): ${userMessage.substring(0, 30)}...`);
       
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 30000);
@@ -459,11 +471,11 @@ async function callModalAPI(userMessage: string, retries: number = 3): Promise<s
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${API_KEY}`,
+          "Authorization": `Bearer ${apiKey}`,
           "Connection": "keep-alive"
         },
         body: JSON.stringify({
-          model: MODEL,
+          model: model,
           messages: [
             {
               role: "system",
@@ -474,21 +486,49 @@ async function callModalAPI(userMessage: string, retries: number = 3): Promise<s
               content: userMessage
             }
           ],
-          max_tokens: 500
+          max_tokens: maxTokens
         }),
         signal: controller.signal
       });
       
       clearTimeout(timeoutId);
       
-      if (!response.ok) {
-        const errorText = await response.text();
-        log(`Modal API error: ${response.status} - ${errorText}`, "error");
+      // Handle rate limiting (429)
+      if (response.status === 429) {
+        const retryAfter = response.headers.get("Retry-After");
+        const waitTime = retryAfter ? parseInt(retryAfter) * 1000 : 5000;
+        log(`Rate limited (429), waiting ${waitTime}ms...`, "warn");
+        
         if (attempt < retries) {
-          log(`Retrying in 2 seconds...`);
-          await new Promise(resolve => setTimeout(resolve, 2000));
+          await new Promise(resolve => setTimeout(resolve, Math.min(waitTime, 10000)));
           continue;
         }
+        return "❌ API 请求过于频繁，请稍后再试。";
+      }
+      
+      if (!response.ok) {
+        const errorText = await response.text();
+        log(`LLM API error: ${response.status} - ${errorText}`, "error");
+        
+        // Handle common errors
+        if (response.status === 401) {
+          return "❌ API Key 无效，请检查配置。";
+        }
+        if (response.status === 402) {
+          return "❌ API 余额不足，请充值后重试。";
+        }
+        if (response.status === 404) {
+          return "❌ 模型不存在或 API 地址错误。";
+        }
+        if (response.status >= 500) {
+          if (attempt < retries) {
+            log(`Server error, retrying...`);
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            continue;
+          }
+          return "❌ API 服务暂时不可用，请稍后再试。";
+        }
+        
         return `❌ API 错误: ${response.status}`;
       }
       
@@ -496,7 +536,7 @@ async function callModalAPI(userMessage: string, retries: number = 3): Promise<s
       const content = data.choices?.[0]?.message?.content;
       
       if (content) {
-        log(`Modal API response: ${content.substring(0, 50)}...`);
+        log(`LLM API response: ${content.substring(0, 50)}...`);
         return content;
       }
       
@@ -504,12 +544,17 @@ async function callModalAPI(userMessage: string, retries: number = 3): Promise<s
       
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      log(`Modal API call failed (attempt ${attempt}): ${errorMessage}`, "error");
+      log(`LLM API call failed (attempt ${attempt}): ${errorMessage}`, "error");
       
       if (attempt < retries) {
         log(`Retrying in 2 seconds...`);
         await new Promise(resolve => setTimeout(resolve, 2000));
         continue;
+      }
+      
+      // Handle timeout
+      if (errorMessage.includes("abort")) {
+        return "❌ API 请求超时，请检查网络连接。";
       }
       
       return `❌ API 调用失败: ${errorMessage.substring(0, 50)}`;
@@ -529,7 +574,7 @@ async function sendMessageToOpenCode(userMessage: string): Promise<string> {
     
     // 直接调用 Modal API (更可靠)
     log(`Using Modal API fallback for reliability`);
-    return await callModalAPI(userMessage);
+    return await callLLMAPI(userMessage);
     
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
