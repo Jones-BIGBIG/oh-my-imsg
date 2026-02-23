@@ -33,18 +33,22 @@ interface BunShell {
   (strings: TemplateStringsArray, ...expressions: any[]): BunShellPromise;
 }
 
+// API type enumeration
+type ApiType = "openai" | "claude" | "gemini" | "auto";
+
 // Plugin configuration interface
 interface PluginConfig {
   allowedSenders: string[];
   pollInterval: number;
   commandTimeout: number;
   debug: boolean;
-  // LLM API configuration (OpenAI compatible)
+  // LLM API configuration
   llm?: {
-    baseURL: string;      // API base URL (e.g., "https://api.openai.com/v1")
+    baseURL: string;      // API base URL
     apiKey: string;       // API key
-    model: string;        // Model name (e.g., "gpt-4", "claude-3-opus")
+    model: string;        // Model name
     maxTokens?: number;   // Max tokens for response
+    apiType?: ApiType;    // API type: "openai" | "claude" | "gemini" | "auto" (default: "auto")
   };
 }
 
@@ -450,115 +454,145 @@ function isAuthorizedSender(sender: string): boolean {
   return isAuthorized;
 }
 
-/**
- * Call LLM API (OpenAI compatible)
- * Reads configuration from ~/.imessage-remote.json
- */
+function detectApiType(baseURL: string): ApiType {
+  const url = baseURL.toLowerCase();
+  if (url.includes("anthropic.com") || url.includes("claude")) return "claude";
+  if (url.includes("generativelanguage.googleapis.com") || url.includes("gemini")) return "gemini";
+  return "openai";
+}
+
+async function callClaudeAPI(baseURL: string, apiKey: string, model: string, userMessage: string, maxTokens: number): Promise<string> {
+  const apiURL = baseURL.endsWith("/v1") ? `${baseURL}/messages` : `${baseURL}/v1/messages`;
+  
+  const response = await fetch(apiURL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true"
+    },
+    body: JSON.stringify({
+      model: model || "claude-3-5-sonnet-20241022",
+      max_tokens: maxTokens,
+      messages: [{ role: "user", content: userMessage }],
+      system: "你是一个远程助手机器人。用户通过 iMessage 远程发送命令，你需要简洁地回答问题。回复要简短，适合手机阅读。"
+    })
+  });
+  
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Claude API error: ${response.status} - ${errorText}`);
+  }
+  
+  const data = await response.json() as { content?: Array<{ text?: string }> };
+  return data.content?.[0]?.text || "❌ Claude 返回空响应";
+}
+
+async function callGeminiAPI(baseURL: string, apiKey: string, model: string, userMessage: string, maxTokens: number): Promise<string> {
+  const modelName = model || "gemini-2.0-flash";
+  let apiURL: string;
+  
+  if (baseURL.includes("generativelanguage.googleapis.com")) {
+    apiURL = `${baseURL}/models/${modelName}:generateContent?key=${apiKey}`;
+  } else {
+    apiURL = `${baseURL}/models/${modelName}:generateContent`;
+  }
+  
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (!baseURL.includes("generativelanguage.googleapis.com")) {
+    headers["Authorization"] = `Bearer ${apiKey}`;
+  }
+  
+  const response = await fetch(apiURL, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: userMessage }] }],
+      generationConfig: { maxOutputTokens: maxTokens },
+      systemInstruction: { parts: [{ text: "你是一个远程助手机器人。用户通过 iMessage 远程发送命令，你需要简洁地回答问题。回复要简短，适合手机阅读。" }] }
+    })
+  });
+  
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Gemini API error: ${response.status} - ${errorText}`);
+  }
+  
+  const data = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+  return data.candidates?.[0]?.content?.parts?.[0]?.text || "❌ Gemini 返回空响应";
+}
+
+async function callOpenAIAPI(baseURL: string, apiKey: string, model: string, userMessage: string, maxTokens: number): Promise<string> {
+  const apiURL = `${baseURL}/chat/completions`;
+  
+  const response = await fetch(apiURL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model: model,
+      messages: [
+        { role: "system", content: "你是一个远程助手机器人。用户通过 iMessage 远程发送命令，你需要简洁地回答问题。回复要简短，适合手机阅读。" },
+        { role: "user", content: userMessage }
+      ],
+      max_tokens: maxTokens
+    })
+  });
+  
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`OpenAI API error: ${response.status} - ${errorText}`);
+  }
+  
+  const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+  return data.choices?.[0]?.message?.content || "❌ API 返回空响应";
+}
+
 async function callLLMAPI(userMessage: string, retries: number = 3): Promise<string> {
-  // Check if LLM is configured
   if (!state.config.llm) {
     return "❌ LLM API 未配置。\n\n请在 ~/.imessage-remote.json 中添加:\n\"llm\": {\"baseURL\": \"...\", \"apiKey\": \"...\", \"model\": \"...\"}";
   }
   
-  const { baseURL, apiKey, model, maxTokens = 500 } = state.config.llm;
-  const API_URL = `${baseURL}/chat/completions`;
+  const { baseURL, apiKey, model, maxTokens = 500, apiType = "auto" } = state.config.llm;
+  const detectedType = apiType === "auto" ? detectApiType(baseURL) : apiType;
+  
+  log(`Using API type: ${detectedType} (configured: ${apiType})`);
   
   for (let attempt = 1; attempt <= retries; attempt++) {
     try {
-      log(`Calling LLM API (attempt ${attempt}/${retries}): ${userMessage.substring(0, 30)}...`);
+      log(`Calling ${detectedType.toUpperCase()} API (attempt ${attempt}/${retries})`);
       
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 30000);
-      
-      const response = await fetch(API_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${apiKey}`,
-          "Connection": "keep-alive"
-        },
-        body: JSON.stringify({
-          model: model,
-          messages: [
-            {
-              role: "system",
-              content: "你是一个远程助手机器人。用户通过 iMessage 远程发送命令，你需要简洁地回答问题或执行任务。回复要简短，适合手机阅读。"
-            },
-            {
-              role: "user",
-              content: userMessage
-            }
-          ],
-          max_tokens: maxTokens
-        }),
-        signal: controller.signal
-      });
-      
-      clearTimeout(timeoutId);
-      
-      // Handle rate limiting (429)
-      if (response.status === 429) {
-        const retryAfter = response.headers.get("Retry-After");
-        const waitTime = retryAfter ? parseInt(retryAfter) * 1000 : 5000;
-        log(`Rate limited (429), waiting ${waitTime}ms...`, "warn");
-        
-        if (attempt < retries) {
-          await new Promise(resolve => setTimeout(resolve, Math.min(waitTime, 10000)));
-          continue;
-        }
-        return "❌ API 请求过于频繁，请稍后再试。";
+      let response: string;
+      switch (detectedType) {
+        case "claude":
+          response = await callClaudeAPI(baseURL, apiKey, model, userMessage, maxTokens);
+          break;
+        case "gemini":
+          response = await callGeminiAPI(baseURL, apiKey, model, userMessage, maxTokens);
+          break;
+        default:
+          response = await callOpenAIAPI(baseURL, apiKey, model, userMessage, maxTokens);
       }
       
-      if (!response.ok) {
-        const errorText = await response.text();
-        log(`LLM API error: ${response.status} - ${errorText}`, "error");
-        
-        // Handle common errors
-        if (response.status === 401) {
-          return "❌ API Key 无效，请检查配置。";
-        }
-        if (response.status === 402) {
-          return "❌ API 余额不足，请充值后重试。";
-        }
-        if (response.status === 404) {
-          return "❌ 模型不存在或 API 地址错误。";
-        }
-        if (response.status >= 500) {
-          if (attempt < retries) {
-            log(`Server error, retrying...`);
-            await new Promise(resolve => setTimeout(resolve, 2000));
-            continue;
-          }
-          return "❌ API 服务暂时不可用，请稍后再试。";
-        }
-        
-        return `❌ API 错误: ${response.status}`;
-      }
-      
-      const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
-      const content = data.choices?.[0]?.message?.content;
-      
-      if (content) {
-        log(`LLM API response: ${content.substring(0, 50)}...`);
-        return content;
-      }
-      
-      return "❌ API 返回空响应";
+      log(`LLM response: ${response.substring(0, 50)}...`);
+      return response;
       
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      log(`LLM API call failed (attempt ${attempt}): ${errorMessage}`, "error");
+      log(`API call failed (attempt ${attempt}): ${errorMessage}`, "error");
       
       if (attempt < retries) {
-        log(`Retrying in 2 seconds...`);
         await new Promise(resolve => setTimeout(resolve, 2000));
         continue;
       }
       
-      // Handle timeout
-      if (errorMessage.includes("abort")) {
-        return "❌ API 请求超时，请检查网络连接。";
-      }
+      if (errorMessage.includes("401")) return "❌ API Key 无效，请检查配置。";
+      if (errorMessage.includes("402")) return "❌ API 余额不足，请充值后重试。";
+      if (errorMessage.includes("404")) return "❌ 模型不存在或 API 地址错误。";
+      if (errorMessage.includes("429")) return "❌ API 请求过于频繁，请稍后再试。";
       
       return `❌ API 调用失败: ${errorMessage.substring(0, 50)}`;
     }
@@ -567,10 +601,6 @@ async function callLLMAPI(userMessage: string, retries: number = 3): Promise<str
   return "❌ API 调用失败: 超过重试次数";
 }
 
-/**
- * Send message to OpenCode and get AI response
- * This is the core function for natural language interaction
- */
 async function sendMessageToOpenCode(userMessage: string): Promise<string> {
   try {
     log(`Sending to OpenCode: ${userMessage.substring(0, 50)}...`);

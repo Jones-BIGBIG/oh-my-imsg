@@ -174,15 +174,53 @@ Mac：✅ 已备份并安装
 
 #### 🔌 LLM API 配置说明
 
-插件支持任何 **OpenAI 兼容 API**，包括：
+插件支持多种 API 格式：
 
-| 提供商 | baseURL | model 示例 |
-|--------|---------|-----------|
-| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini`, `gpt-4o` |
-| Claude (OpenRouter) | `https://openrouter.ai/api/v1` | `anthropic/claude-3-haiku` |
-| Gemini (OpenRouter) | `https://openrouter.ai/api/v1` | `google/gemini-pro` |
-| 本地 Ollama | `http://localhost:11434/v1` | `llama3`, `mistral` |
-| 其他 OpenAI 兼容服务 | - | - |
+| API 类型 | apiType | baseURL 示例 | model 示例 |
+|----------|---------|--------------|-----------|
+| OpenAI 兼容 | `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| Anthropic Claude | `claude` | `https://api.anthropic.com` | `claude-3-5-sonnet-20241022` |
+| Google Gemini | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `gemini-2.0-flash` |
+| 自动检测 | `auto` | - | - (默认) |
+
+**自动检测规则**：
+- URL 包含 `anthropic.com` 或 `claude` → Claude API
+- URL 包含 `generativelanguage.googleapis.com` 或 `gemini` → Gemini API
+- 其他 → OpenAI 兼容 API
+
+**示例配置**：
+
+```json
+// OpenAI 兼容 API
+{
+  "llm": {
+    "baseURL": "https://api.openai.com/v1",
+    "apiKey": "sk-xxx",
+    "model": "gpt-4o-mini",
+    "apiType": "auto"
+  }
+}
+
+// Anthropic Claude 原生 API
+{
+  "llm": {
+    "baseURL": "https://api.anthropic.com",
+    "apiKey": "sk-ant-xxx",
+    "model": "claude-3-5-sonnet-20241022",
+    "apiType": "claude"
+  }
+}
+
+// Google Gemini 原生 API
+{
+  "llm": {
+    "baseURL": "https://generativelanguage.googleapis.com/v1beta",
+    "apiKey": "AIza-xxx",
+    "model": "gemini-2.0-flash",
+    "apiType": "gemini"
+  }
+}
+```
 
 **为什么需要配置 LLM API？**
 
@@ -196,6 +234,56 @@ $ ls -la
 $ pwd
 $ docker ps
 ```
+
+#### ⚠️ 其他兼容方案
+
+如果不想使用原生 API，还可以使用以下方案：
+
+**方案 1：OpenRouter（统一接口）**
+
+OpenRouter 提供统一的 OpenAI 兼容接口，支持多种模型：
+
+```json
+{
+  "llm": {
+    "baseURL": "https://openrouter.ai/api/v1",
+    "apiKey": "sk-or-xxx",
+    "model": "anthropic/claude-3-haiku"
+  }
+}
+```
+
+支持的模型：
+- Claude: `anthropic/claude-3-opus`, `anthropic/claude-3-sonnet`, `anthropic/claude-3-haiku`
+- Gemini: `google/gemini-pro`, `google/gemini-1.5-pro`
+- Llama: `meta-llama/llama-3.1-70b-instruct`
+- Mistral: `mistralai/mistral-large`
+
+**方案 2：本地模型**
+
+```json
+{
+  "llm": {
+    "baseURL": "http://localhost:11434/v1",
+    "apiKey": "ollama",
+    "model": "llama3"
+  }
+}
+```
+
+本地模型推荐：
+- Ollama: https://ollama.ai
+- LM Studio: https://lmstudio.ai
+
+**方案 3：代理服务**
+
+代理服务可以将多种 API 转换为 OpenAI 格式：
+
+| 代理服务 | 说明 |
+|----------|------|
+| [one-api](https://github.com/songquanpeng/one-api) | 支持 OpenAI、Claude、Gemini 等 |
+| [one-hub](https://github.com/MartialBE/one-hub) | one-api 的增强版 |
+| [New API](https://github.com/Calcium-Ion/new-api) | 支持中转和镜像 |
 
 #### 🛠️ 支持的 API 错误处理
 
@@ -522,6 +610,48 @@ The plugin supports any **OpenAI-compatible API**:
 | Local Ollama | `http://localhost:11434/v1` | `llama3`, `mistral` |
 
 **Note**: OpenCode plugin API has security restrictions that prevent using built-in models. External API is required for natural language chat. Shell commands (prefixed with `$`) work without LLM API.
+
+#### Non-Compatible API Solutions
+
+Some APIs (Anthropic Claude native, Google Gemini native) don't use OpenAI format. Solutions:
+
+**Option 1: Use OpenRouter (Recommended)**
+
+OpenRouter provides unified OpenAI-compatible interface:
+
+```json
+{
+  "llm": {
+    "baseURL": "https://openrouter.ai/api/v1",
+    "apiKey": "sk-or-xxx",
+    "model": "anthropic/claude-3-haiku"
+  }
+}
+```
+
+Supported models: `anthropic/claude-3-opus`, `google/gemini-pro`, `meta-llama/llama-3.1-70b-instruct`
+
+**Option 2: Use Local Models**
+
+```json
+{
+  "llm": {
+    "baseURL": "http://localhost:11434/v1",
+    "apiKey": "ollama",
+    "model": "llama3"
+  }
+}
+```
+
+Local model options: [Ollama](https://ollama.ai), [LM Studio](https://lmstudio.ai)
+
+**Option 3: Use Proxy Services**
+
+| Service | Description |
+|---------|-------------|
+| [one-api](https://github.com/songquanpeng/one-api) | Supports OpenAI, Claude, Gemini |
+| [one-hub](https://github.com/MartialBE/one-hub) | Enhanced one-api |
+| [New API](https://github.com/Calcium-Ion/new-api) | Supports relays and mirrors |
 
 ### Per-Project Configuration
 
