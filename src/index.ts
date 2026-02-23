@@ -137,8 +137,8 @@ function rotateLogIfNeeded(): void {
 }
 
 /**
- * Log with timestamp - writes to both console and file
- */
+  * Log with timestamp - writes to both console and file
+  */
 function log(message: string, level: "info" | "warn" | "error" | "debug" = "info"): void {
   if (level === "debug" && !state.config.debug) return;
   
@@ -146,10 +146,13 @@ function log(message: string, level: "info" | "warn" | "error" | "debug" = "info
   const prefix = `[${timestamp}][${level.toUpperCase()}]`;
   const logLine = `${prefix} ${message}`;
   
-  // Console output
-  console.log(`[iMessage-Remote]${logLine}`);
+  // Console output - only for warn/error to avoid noise
+  // Info level only outputs important messages, debug is silent in console
+  if (level === "warn" || level === "error") {
+    console.log(`[iMessage-Remote]${logLine}`);
+  }
   
-  // File output
+  // File output - always write
   try {
     rotateLogIfNeeded();
     const escapedLine = logLine.replace(/'/g, "'\"'\"'");
