@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
- * OpenCode iMessage Remote Control - CLI Installer
+ * oh-my-imsg - CLI Installer
  * 
- * Usage: bunx opencode-imessage-remote install
+ * Usage: bunx opencode-oh-my-imsg install
  */
 
 import { $ } from "bun";
@@ -79,7 +79,7 @@ async function registerPlugin(): Promise<void> {
     config.plugin = [];
   }
   
-  const pluginName = "opencode-imessage-remote";
+  const pluginName = "opencode-oh-my-imsg";
   if (!config.plugin.includes(pluginName)) {
     config.plugin.push(pluginName);
     console.log(`✓ Added plugin: ${pluginName}`);
@@ -107,7 +107,7 @@ async function createCommands(): Promise<void> {
 description: Start iMessage remote control listening
 ---
 
-# Start iMessage Remote Control
+# Start oh-my-imsg Control
 
 You are starting the iMessage remote control feature.
 
@@ -126,28 +126,28 @@ Make sure you have:
 
 ## Commands to Execute
 
-Use the \`imessage-remote-start\` tool to begin listening.
+Use the \`i-start\` tool to begin listening.
 
 \`\`\`
-imessage-remote-start
+i-start
 \`\`\`
 
 Optionally add a sender:
 
 \`\`\`
-imessage-remote-start sender="+8613800138000"
+i-start sender="+8613800138000"
 \`\`\`
 `;
   
-  await Bun.write(`${COMMAND_DIR}/imessage-remote-start.md`, startCommand);
-  console.log("✓ Created /imessage-remote-start command");
+  await Bun.write(`${COMMAND_DIR}/i-start.md`, startCommand);
+  console.log("✓ Created /i-start command");
   
   // Stop command
   const stopCommand = `---
 description: Stop iMessage remote control listening
 ---
 
-# Stop iMessage Remote Control
+# Stop oh-my-imsg Control
 
 You are stopping the iMessage remote control feature.
 
@@ -159,22 +159,22 @@ You are stopping the iMessage remote control feature.
 
 ## Command to Execute
 
-Use the \`imessage-remote-stop\` tool to stop listening.
+Use the \`i-stop\` tool to stop listening.
 
 \`\`\`
-imessage-remote-stop
+i-stop
 \`\`\`
 `;
   
-  await Bun.write(`${COMMAND_DIR}/imessage-remote-stop.md`, stopCommand);
-  console.log("✓ Created /imessage-remote-stop command");
+  await Bun.write(`${COMMAND_DIR}/i-stop.md`, stopCommand);
+  console.log("✓ Created /i-stop command");
   
   // Status command
   const statusCommand = `---
 description: Check iMessage remote control status
 ---
 
-# iMessage Remote Control Status
+# oh-my-imsg Control Status
 
 Check the current status of the iMessage remote control feature.
 
@@ -188,15 +188,15 @@ Check the current status of the iMessage remote control feature.
 
 ## Command to Execute
 
-Use the \`imessage-remote-status\` tool to check status.
+Use the \`i-status\` tool to check status.
 
 \`\`\`
-imessage-remote-status
+i-status
 \`\`\`
 `;
   
-  await Bun.write(`${COMMAND_DIR}/imessage-remote-status.md`, statusCommand);
-  console.log("✓ Created /imessage-remote-status command");
+  await Bun.write(`${COMMAND_DIR}/i-status.md`, statusCommand);
+  console.log("✓ Created /i-status command");
 }
 
 /**
@@ -205,7 +205,7 @@ imessage-remote-status
 async function createDefaultConfig(): Promise<void> {
   console.log("\n📝 Step 3: Create default config file");
   
-  const configPath = `${process.env.HOME}/.imessage-remote.json`;
+  const configPath = `${process.env.HOME}/.oh-my-imsg.json`;
   const file = Bun.file(configPath);
   
   if (await file.exists()) {
@@ -266,17 +266,17 @@ function printUsage(): void {
   console.log("🎉 Setup complete!");
   console.log("═".repeat(60));
   console.log("\nNext steps:");
-  console.log("  1. Edit ~/.imessage-remote.json to add your phone number");
+  console.log("  1. Edit ~/.oh-my-imsg.json to add your phone number");
   console.log("  2. Grant Full Disk Access to Terminal/OpenCode");
   console.log("  3. Restart OpenCode");
-  console.log("  4. Use /imessage-remote-start to begin listening");
+  console.log("  4. Use /i-start to begin listening");
   console.log("\nCommands available:");
-  console.log("  /imessage-remote-start  - Start listening");
-  console.log("  /imessage-remote-stop   - Stop listening");
-  console.log("  /imessage-remote-status - Check status");
+  console.log("  /i-start  - Start listening");
+  console.log("  /i-stop   - Stop listening");
+  console.log("  /i-status - Check status");
   console.log("\nChat triggers:");
-  console.log("  '开启远程' / '启动监听' / '开始 iMessage 遥控' - Start");
-  console.log("  '关闭远程' / '停止监听' / '关闭 iMessage 遥控' - Stop");
+  console.log("  'i-start' - Start listening");
+  console.log("  'i-stop' - Stop listening");
   console.log("\nResponse format:");
   console.log("  All responses will be prefixed with: 🤖｜");
   console.log("\n" + "═".repeat(60));
@@ -287,7 +287,7 @@ function printUsage(): void {
  */
 async function install(options: InstallOptions = {}): Promise<void> {
   console.log("╔════════════════════════════════════════════════════════════╗");
-  console.log("║     OpenCode iMessage Remote Control - Installer          ║");
+  console.log("║     oh-my-imsg - Installer          ║");
   console.log("╚════════════════════════════════════════════════════════════╝");
   console.log("");
   
@@ -320,14 +320,14 @@ async function main(): Promise<void> {
     
     case "config":
       console.log("Opening config file...");
-      await $`open -e ~/.imessage-remote.json`;
+      await $`open -e ~/.oh-my-imsg.json`;
       break;
     
     case "help":
     case "--help":
     case "-h":
       console.log(`
-OpenCode iMessage Remote Control
+oh-my-imsg
 
 Commands:
   install    Install the plugin
@@ -339,16 +339,16 @@ Options:
   --disable-context-recovery  Disable context recovery hook
 
 Examples:
-  bunx opencode-imessage-remote install
-  bunx opencode-imessage-remote install --no-tui
-  bunx opencode-imessage-remote config
+  bunx opencode-oh-my-imsg install
+  bunx opencode-oh-my-imsg install --no-tui
+  bunx opencode-oh-my-imsg config
 `);
       break;
     
     default:
       if (command) {
         console.error(`Unknown command: ${command}`);
-        console.log("Run 'bunx opencode-imessage-remote help' for usage.");
+        console.log("Run 'bunx opencode-oh-my-imsg help' for usage.");
         process.exit(1);
       } else {
         // Default to install

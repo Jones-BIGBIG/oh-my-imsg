@@ -47,18 +47,18 @@
 
 ```bash
 # 安装插件
-bunx opencode-imessage-remote install
+bunx oh-my-imsg install
 
 # 或从 GitHub 安装
-bunx github:neal/opencode-imessage-remote install
+bunx github:neal/oh-my-imsg install
 ```
 
 #### 手动安装
 
 1. 克隆仓库：
 ```bash
-git clone https://github.com/neal/opencode-imessage-remote.git
-cd opencode-imessage-remote
+git clone https://github.com/neal/oh-my-imsg.git
+cd oh-my-imsg
 bun install
 bun run build
 ```
@@ -66,7 +66,7 @@ bun run build
 2. 添加到 OpenCode 配置 (`~/.config/opencode/opencode.jsonc`)：
 ```json
 {
-  "plugin": ["file:///Users/你的用户名/opencode-imessage-remote"]
+  "plugin": ["file:///Users/你的用户名/oh-my-imsg"]
 }
 ```
 
@@ -76,32 +76,32 @@ bun run build
 
 在 OpenCode Desktop 中输入以下任一指令：
 
-- `开启远程`
-- `启动监听`
+- `i-start`
+- `i-start`
 - `开始 iMessage 遥控`
 
 或使用命令：
 ```
-/imessage-remote-start
+/i-start
 ```
 
 #### 停止远程控制
 
 在 OpenCode Desktop 中输入以下任一指令：
 
-- `关闭远程`
-- `停止监听`
+- `i-stop`
+- `i-stop`
 - `关闭 iMessage 遥控`
 
 或使用命令：
 ```
-/imessage-remote-stop
+/i-stop
 ```
 
 #### 查看状态
 
 ```
-/imessage-remote-status
+/i-status
 ```
 
 #### 通过 iMessage 发送命令
@@ -142,7 +142,7 @@ Mac：✅ 已备份并安装
 
 ### ⚙️ 配置
 
-编辑 `~/.imessage-remote.json`：
+编辑 `~/.oh-my-imsg.json`：
 
 ```json
 {
@@ -383,7 +383,7 @@ OpenRouter 提供统一的 OpenAI 兼容接口，支持多种模型：
 
 #### "No allowed senders configured"
 
-添加你的手机号或 Apple ID 到 `~/.imessage-remote.json`：
+添加你的手机号或 Apple ID 到 `~/.oh-my-imsg.json`：
 
 ```json
 {
@@ -429,11 +429,11 @@ OpenRouter 提供统一的 OpenAI 兼容接口，支持多种模型：
 
 ### 📊 日志功能
 
-日志文件位置：`~/.imessage-remote.log`
+日志文件位置：`~/.oh-my-imsg.log`
 
 ```bash
 # 查看日志
-tail -50 ~/.imessage-remote.log
+tail -50 ~/.oh-my-imsg.log
 
 # 或在 OpenCode 中
 /imessage-remote-logs
@@ -487,18 +487,18 @@ This plugin enables remote control of your OpenCode Desktop via iMessage. Send s
 
 ```bash
 # Install the plugin
-bunx opencode-imessage-remote install
+bunx oh-my-imsg install
 
 # Or install from GitHub
-bunx github:neal/opencode-imessage-remote install
+bunx github:neal/oh-my-imsg install
 ```
 
 ### Manual Install
 
 1. Clone the repository:
 ```bash
-git clone https://github.com/neal/opencode-imessage-remote.git
-cd opencode-imessage-remote
+git clone https://github.com/neal/oh-my-imsg.git
+cd oh-my-imsg
 bun install
 bun run build
 ```
@@ -506,7 +506,7 @@ bun run build
 2. Add to your OpenCode config (`~/.config/opencode/opencode.jsonc`):
 ```json
 {
-  "plugin": ["opencode-imessage-remote"]
+  "plugin": ["oh-my-imsg"]
 }
 ```
 
@@ -521,32 +521,32 @@ cp -r dist/command/* ~/.config/opencode/command/
 
 In OpenCode Desktop, type any of these:
 
-- `开启远程`
-- `启动监听`
+- `i-start`
+- `i-start`
 - `开始 iMessage 遥控`
 
 Or use the command:
 ```
-/imessage-remote-start
+/i-start
 ```
 
 ### Stopping Remote Control
 
 In OpenCode Desktop, type any of these:
 
-- `关闭远程`
-- `停止监听`
+- `i-stop`
+- `i-stop`
 - `关闭 iMessage 遥控`
 
 Or use the command:
 ```
-/imessage-remote-stop
+/i-stop
 ```
 
 ### Checking Status
 
 ```
-/imessage-remote-status
+/i-status
 ```
 
 ### Sending Commands via iMessage
@@ -568,7 +568,7 @@ drwxr-xr-x  35 neal  staff  1120 Feb 18 08:00 ..
 
 ## Configuration
 
-Edit `~/.imessage-remote.json`:
+Edit `~/.oh-my-imsg.json`:
 
 ```json
 {
@@ -655,7 +655,7 @@ Local model options: [Ollama](https://ollama.ai), [LM Studio](https://lmstudio.a
 
 ### Per-Project Configuration
 
-Create `.imessage-remote.json` in your project directory for project-specific settings.
+Create `.oh-my-imsg.json` in your project directory for project-specific settings.
 
 ## Permissions
 
@@ -758,7 +758,7 @@ Bot: 🤖｜neal  1234  0.1  1.2  123456  78901  ??  S   10:00AM   0:05.23 node 
 
 ### "No allowed senders configured"
 
-Add your phone number or Apple ID to `~/.imessage-remote.json`:
+Add your phone number or Apple ID to `~/.oh-my-imsg.json`:
 
 ```json
 {
@@ -809,7 +809,7 @@ Add to your OpenCode config:
 
 ```json
 {
-  "plugin": ["file:///path/to/opencode-imessage-remote"]
+  "plugin": ["file:///path/to/oh-my-imsg"]
 }
 ```
 
@@ -819,9 +819,9 @@ Add to your OpenCode config:
 
 | Tool | Description |
 |------|-------------|
-| `imessage-remote-start` | Start listening for remote commands |
-| `imessage-remote-stop` | Stop listening |
-| `imessage-remote-status` | Check current status |
+| `i-start` | Start listening for remote commands |
+| `i-stop` | Stop listening |
+| `i-status` | Check current status |
 | `imessage-remote-config` | Update configuration |
 | `imessage-remote-test-send` | Test sending a message |
 | `imessage-remote-logs` | View plugin logs for debugging |
@@ -830,7 +830,7 @@ Add to your OpenCode config:
 
 ### Logging
 
-The plugin writes logs to `~/.imessage-remote.log` for debugging.
+The plugin writes logs to `~/.oh-my-imsg.log` for debugging.
 
 **View logs:**
 ```bash
@@ -838,7 +838,7 @@ The plugin writes logs to `~/.imessage-remote.log` for debugging.
 imessage-remote-logs
 
 # Or directly
-tail -50 ~/.imessage-remote.log
+tail -50 ~/.oh-my-imsg.log
 ```
 
 **Enable debug mode:**

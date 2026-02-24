@@ -1,12 +1,12 @@
 {
-  "name": "opencode-imessage-remote",
+  "name": "oh-my-imsg",
   "version": "1.0.0",
-  "description": "iMessage remote control plugin for OpenCode - control your Mac mini from anywhere",
+  "description": "oh-my-imsg - iMessage remote control plugin for OpenCode",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "opencode-imessage-remote": "./dist/cli.js"
+    "oh-my-imsg": "./dist/cli.js"
   },
   "scripts": {
     "build": "bun build ./src/index.ts --outdir ./dist --target node && bun build ./src/cli.ts --outfile ./dist/cli.js --target node && tsc --emitDeclarationOnly",
@@ -26,7 +26,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/neal/opencode-imessage-remote"
+    "url": "https://github.com/neal/oh-my-imsg"
   },
   "dependencies": {
     "@opencode-ai/plugin": "^1.0.162"
@@ -42,9 +42,10 @@
       "event"
     ],
     "commands": [
-      "imessage-remote-start",
-      "imessage-remote-stop",
-      "imessage-remote-status"
+      "i-start",
+      "i-stop",
+      "i-status",
+      "i-logs"
     ]
   },
   "files": [

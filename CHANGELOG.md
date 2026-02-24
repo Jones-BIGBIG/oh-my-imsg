@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.0.0] - 2025-02-23
 
 ### Added
-- Initial release of iMessage Remote Control Plugin for OpenCode
+- Initial release of oh-my-imsg for OpenCode
 - Shell command execution with `$` prefix (e.g., `$ ls -la`, `$ pwd`)
 - Natural language chat via external LLM API
 - Message polling and monitoring

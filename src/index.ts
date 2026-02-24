@@ -1,5 +1,5 @@
 /**
- * OpenCode iMessage Remote Control Plugin
+ * oh-my-imsg - iMessage remote control plugin for OpenCode
  * 
  * A plugin that enables remote control of OpenCode via iMessage.
  * Control your Mac mini from anywhere using your iPhone.
@@ -117,7 +117,7 @@ let state: PluginState = {
 const RESPONSE_PREFIX = "🤖｜";
 
 // Log file path
-const LOG_FILE = `${process.env.HOME}/.imessage-remote.log`;
+const LOG_FILE = `${process.env.HOME}/.oh-my-imsg.log`;
 const MAX_LOG_SIZE = 1024 * 1024; // 1MB
 
 /**
@@ -553,7 +553,7 @@ async function callOpenAIAPI(baseURL: string, apiKey: string, model: string, use
 
 async function callLLMAPI(userMessage: string, retries: number = 3): Promise<string> {
   if (!state.config.llm) {
-    return "❌ LLM API 未配置。\n\n请在 ~/.imessage-remote.json 中添加:\n\"llm\": {\"baseURL\": \"...\", \"apiKey\": \"...\", \"model\": \"...\"}";
+    return "❌ LLM API 未配置。\n\n请在 ~/.oh-my-imsg.json 中添加:\n\"llm\": {\"baseURL\": \"...\", \"apiKey\": \"...\", \"model\": \"...\"}";
   }
   
   const { baseURL, apiKey, model, maxTokens = 500, apiType = "auto" } = state.config.llm;
@@ -670,7 +670,7 @@ async function executeShellCommand(command: string): Promise<string> {
 // ============================================
 
 /**
- * 发送授权请求到用户手机
+ * i-auth请求到用户手机
  */
 async function sendAuthRequest(
   description: string,
@@ -703,7 +703,7 @@ async function sendAuthRequest(
     return `✅ 授权请求已发送，等待回复...`;
   } else {
     state.pendingAuth = null;
-    return `❌ 发送授权请求失败`;
+    return `❌ i-auth请求失败`;
   }
 }
 
@@ -791,12 +791,12 @@ async function backupAndInstallPlugin(): Promise<string> {
     const configText = await configFile.text();
     
     // 检查是否已安装
-    if (configText.includes("opencode-imessage-remote")) {
+    if (configText.includes("opencode-oh-my-imsg")) {
       return `✅ 插件已在配置中\n备份: ${backupPath}`;
     }
     
     // 添加插件到配置 - 使用环境变量获取路径
-    const pluginPath = `file://${process.env.HOME}/opencode-imessage-remote`;
+    const pluginPath = `file://${process.env.HOME}/opencode-oh-my-imsg`;
     let newConfig = configText;
     
     // 查找 plugin 数组并添加
@@ -910,22 +910,33 @@ async function processMessage(message: iMessage): Promise<void> {
     }
   }
   
-  // 检查停止监听关键词（全部小写匹配）
-  if (contentLower.includes("关闭远程") || 
-      contentLower.includes("停止监听") || 
-      contentLower.includes("关闭imessage遥控")) {
+  // Check i-stop command
+  if (contentLower.includes("i-stop")) {
     log(`Stop command detected from ${message.sender}`);
     await stopListening();
-    await sendMessage(message.sender, "已停止远程监听");
+    await sendMessage(message.sender, "Stopped remote monitoring");
+    return;
+  }
+
+  // Check i-auth command
+  if (contentLower.includes("i-auth")) {
+    const options: AuthOption[] = [
+      { number: 1, label: "Backup config & install plugin", action: "backup_install" },
+      { number: 2, label: "Backup only", action: "backup" },
+      { number: 3, label: "View status", action: "status" },
+      { number: 4, label: "Cancel", action: "cancel" }
+    ];
+    const result = await sendAuthRequest("Plugin Installation", options, message.sender);
+    await sendMessage(message.sender, result);
     return;
   }
   
   // 检查授权请求命令
-  if (contentLower.includes("请求授权") || contentLower.includes("发送授权")) {
+  if (contentLower.includes("i-auth") || contentLower.includes("i-auth")) {
     const options: AuthOption[] = [
       { number: 1, label: "备份配置并安装插件", action: "backup_install" },
       { number: 2, label: "仅备份配置", action: "backup" },
-      { number: 3, label: "查看状态", action: "status" },
+      { number: 3, label: "i-status", action: "status" },
       { number: 4, label: "取消", action: "cancel" }
     ];
     const result = await sendAuthRequest("插件安装", options, message.sender);
@@ -1042,7 +1053,7 @@ async function stopListening(): Promise<string> {
   state.sessionID = null;
   
   log("✅ Stopped listening");
-  return "✅ 已停止监听 iMessage 远程指令";
+  return "✅ 已i-stop iMessage 远程指令";
 }
 
 /**
@@ -1086,8 +1097,8 @@ function updateConfig(newConfig: Partial<PluginConfig>): void {
  */
 function defineTools(): Record<string, ToolDefinition> {
   return {
-    "imessage-remote-start": {
-      description: "开始监听 iMessage 远程指令。在 OpenCode 中输入 '开启远程'、'启动监听' 或 '开始 iMessage 遥控' 触发。",
+    "i-start": {
+      description: "Start listening for iMessage remote commands",
       args: {
         sender: z.string().optional().describe("添加允许发送者的手机号或 Apple ID（可选）")
       },
@@ -1102,24 +1113,24 @@ function defineTools(): Record<string, ToolDefinition> {
       }
     },
     
-    "imessage-remote-stop": {
-      description: "停止监听 iMessage 远程指令。在 OpenCode 中输入 '关闭远程'、'停止监听' 或 '关闭 iMessage 遥控' 触发。",
+    "i-stop": {
+      description: "Stop listening for iMessage remote commands",
       args: {},
       async execute() {
         return await stopListening();
       }
     },
     
-    "imessage-remote-status": {
-      description: "查看 iMessage 远程控制状态",
+    "i-status": {
+      description: "View iMessage remote control status",
       args: {},
       async execute() {
         return getStatus();
       }
     },
     
-    "imessage-remote-config": {
-      description: "配置 iMessage 远程控制参数",
+    "i-config": {
+      description: "Configure iMessage remote control settings",
       args: {
         senders: z.array(z.string()).optional().describe("允许发送者的手机号或 Apple ID 列表"),
         pollInterval: z.number().optional().describe("轮询间隔（毫秒）"),
@@ -1135,7 +1146,7 @@ function defineTools(): Record<string, ToolDefinition> {
       }
     },
     
-    "imessage-remote-test-send": {
+    "oh-my-imsg-test-send": {
       description: "测试发送 iMessage 消息",
       args: {
         recipient: z.string().describe("接收者手机号或 Apple ID"),
@@ -1149,7 +1160,7 @@ function defineTools(): Record<string, ToolDefinition> {
       }
     },
     
-    "imessage-remote-logs": {
+    "i-logs": {
       description: "查看插件日志，用于调试和问题排查",
       args: {
         lines: z.number().optional().describe("显示最后 N 行日志，默认 50"),
@@ -1170,7 +1181,7 @@ function defineTools(): Record<string, ToolDefinition> {
       }
     },
     
-    "imessage-remote-clear-logs": {
+    "oh-my-imsg-clear-logs": {
       description: "清空插件日志文件",
       args: {},
       async execute() {
@@ -1178,7 +1189,7 @@ function defineTools(): Record<string, ToolDefinition> {
       }
     },
     
-    "imessage-remote-debug": {
+    "oh-my-imsg-debug": {
       description: "启用/禁用调试模式，调试模式会输出更详细的日志",
       args: {
         enabled: z.boolean().describe("true 启用调试，false 禁用调试")
@@ -1195,30 +1206,24 @@ function defineTools(): Record<string, ToolDefinition> {
 /**
  * Check chat message for trigger keywords
  */
+/**
+ * Check chat message for trigger keywords
+ */
 function checkMessageTriggers(content: string): "start" | "stop" | null {
   const normalized = content.toLowerCase().trim();
   
-  // 启动关键词（全部小写匹配）
-  if (normalized.includes("开启远程") || 
-      normalized.includes("启动监听") || 
-      normalized.includes("开始imessage遥控")) {
+  if (normalized.includes("i-start")) {
     return "start";
   }
   
-  // 停止关键词（全部小写匹配）
-  if (normalized.includes("关闭远程") || 
-      normalized.includes("停止监听") || 
-      normalized.includes("关闭imessage遥控")) {
+  if (normalized.includes("i-stop")) {
     return "stop";
   }
   
   return null;
 }
 
-/**
- * Main plugin export
- */
-const imessageRemotePlugin: Plugin = async (input) => {
+const ohMyImsgPlugin: Plugin = async (input) => {
   const { client, project, directory, worktree, serverUrl, $ } = input;
   
   // Store client and shell reference
@@ -1231,12 +1236,12 @@ const imessageRemotePlugin: Plugin = async (input) => {
   // Priority: 1. Project config 2. User home config
   try {
     // First try project-level config
-    let configPath = `${directory}/.imessage-remote.json`;
+    let configPath = `${directory}/.oh-my-imsg.json`;
     let file = Bun.file(configPath);
     
     // If not found, try user home config
     if (!(await file.exists())) {
-      configPath = `${process.env.HOME}/.imessage-remote.json`;
+      configPath = `${process.env.HOME}/.oh-my-imsg.json`;
       file = Bun.file(configPath);
     }
     
@@ -1305,5 +1310,5 @@ const imessageRemotePlugin: Plugin = async (input) => {
 
 // 只导出 default 插件函数和类型定义
 // 不要导出任何字符串常量或函数，否则 OpenCode 会尝试调用它们
-export default imessageRemotePlugin;
+export default ohMyImsgPlugin;
 export type { PluginConfig, iMessage, PluginState };
