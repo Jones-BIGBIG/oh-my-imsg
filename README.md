@@ -147,9 +147,12 @@ Mac：✅ 已备份并安装
 ```json
 {
   // 允许发送者 - 你的手机号或 Apple ID
+  // ⚠️ 重要：需要同时添加手机号和邮箱！
+  // 从 iPhone 发送消息时，系统可能显示手机号或 Apple ID 邮箱
+  // 如果只配置其中一个，可能导致消息被拒绝
   "allowedSenders": [
-    "+8613800138000",
-    "your@email.com"
+    "+8613800138000",    // 手机号（国际格式）
+    "your@email.com"      // Apple ID 邮箱
   ],
   
   // 轮询间隔（毫秒）
@@ -396,6 +399,25 @@ OpenRouter 提供统一的 OpenAI 兼容接口，支持多种模型：
 1. 检查权限是否授予
 2. 确认 Messages 应用正在运行
 3. 查看调试日志：设置 `"debug": true`
+4. **检查发送者格式**：确保 `allowedSenders` 同时包含手机号和邮箱
+
+**常见问题**：从 iPhone 发送消息时，系统可能显示手机号（如 `+8613800138000`）而非 Apple ID 邮箱。如果只配置了邮箱，消息会被拒绝。
+
+**解决方案**：同时添加手机号和邮箱到允许列表：
+```json
+{
+  "allowedSenders": [
+    "+8613800138000",
+    "your@email.com"
+  ]
+}
+```
+
+**查看日志确认发送者**：
+```
+[WARN] Sender +8613800138000 NOT in allowed list: your@email.com
+[WARN] Unauthorized sender blocked: +8613800138000
+```
 
 #### 日志输出过多/刷屏
 
@@ -771,6 +793,25 @@ Add your phone number or Apple ID to `~/.oh-my-imsg.json`:
 1. Check permissions are granted
 2. Verify Messages app is running
 3. Check debug logs: set `"debug": true` in config
+4. **Check sender format**: Ensure `allowedSenders` includes both phone number and email
+
+**Common issue**: When sending from iPhone, the system may show your phone number (e.g., `+8613800138000`) instead of Apple ID email. If you only configured email, messages will be rejected.
+
+**Solution**: Add both phone number and email to allowed senders:
+```json
+{
+  "allowedSenders": [
+    "+8613800138000",
+    "your@email.com"
+  ]
+}
+```
+
+**Check logs to confirm sender**:
+```
+[WARN] Sender +8613800138000 NOT in allowed list: your@email.com
+[WARN] Unauthorized sender blocked: +8613800138000
+```
 
 ### Permission denied errors
 
