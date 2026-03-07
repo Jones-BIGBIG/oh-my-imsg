@@ -1011,6 +1011,20 @@ async function startListening(): Promise<string> {
     return "⚠️ 监听已在运行中";
   }
   
+  // 重新加载配置文件
+  try {
+    const configPath = `${process.env.HOME}/.oh-my-imsg.json`;
+    const file = Bun.file(configPath);
+    if (await file.exists()) {
+      const content = await file.text();
+      const config = JSON.parse(content);
+      updateConfig(config);
+      log(`Loaded config from ${configPath}`);
+    }
+  } catch (error) {
+    log(`Failed to load config: ${error instanceof Error ? error.message : error}`, "warn");
+  }
+  
   if (state.config.allowedSenders.length === 0) {
     log("Start failed: no allowed senders configured", "error");
     return "❌ 请先配置允许发送者的手机号或 Apple ID";
@@ -1088,6 +1102,9 @@ function updateConfig(newConfig: Partial<PluginConfig>): void {
   if (typeof newConfig.debug === "boolean") {
     state.config.debug = newConfig.debug;
   }
+  if (newConfig.llm) {
+    state.config.llm = newConfig.llm;
+  }
   
   log(`Config updated: ${JSON.stringify(state.config)}`);
 }
@@ -1134,14 +1151,27 @@ function defineTools(): Record<string, ToolDefinition> {
       args: {
         senders: z.array(z.string()).optional().describe("允许发送者的手机号或 Apple ID 列表"),
         pollInterval: z.number().optional().describe("轮询间隔（毫秒）"),
-        debug: z.boolean().optional().describe("启用调试日志")
+        debug: z.boolean().optional().describe("启用调试日志"),
+        llmBaseURL: z.string().optional().describe("LLM API base URL"),
+        llmApiKey: z.string().optional().describe("LLM API key"),
+        llmModel: z.string().optional().describe("LLM model name")
       },
-      async execute(args: { senders?: string[]; pollInterval?: number; debug?: boolean }) {
-        updateConfig({
+      async execute(args: { senders?: string[]; pollInterval?: number; debug?: boolean; llmBaseURL?: string; llmApiKey?: string; llmModel?: string }) {
+        const configUpdate: Partial<PluginConfig> = {
           allowedSenders: args.senders,
           pollInterval: args.pollInterval,
           debug: args.debug
-        });
+        };
+        if (args.llmBaseURL || args.llmApiKey || args.llmModel) {
+          configUpdate.llm = {
+            baseURL: args.llmBaseURL || state.config.llm?.baseURL || "",
+            apiKey: args.llmApiKey || state.config.llm?.apiKey || "",
+            model: args.llmModel || state.config.llm?.model || "",
+            maxTokens: state.config.llm?.maxTokens,
+            apiType: state.config.llm?.apiType
+          };
+        }
+        updateConfig(configUpdate);
         return `✅ 配置已更新\n${getStatus()}`;
       }
     },
@@ -1246,18 +1276,13 @@ const ohMyImsgPlugin: Plugin = async (input) => {
     }
     
     if (await file.exists()) {
-      // Read and parse JSONC (JSON with comments)
       const content = await file.text();
-      const cleaned = content
-        .replace(/\/\/.*$/gm, '')
-        .replace(/\/\*[\s\S]*?\*\//g, '')
-        .replace(/,(\s*[}\]])/g, '$1');
-      const config = JSON.parse(cleaned);
+      const config = JSON.parse(content);
       updateConfig(config);
       log(`Loaded config from ${configPath}`);
     }
   } catch (error) {
-    log(`No config file found, using defaults`, "debug");
+    log(`Failed to load config: ${error instanceof Error ? error.message : error}`, "warn");
   }
   
   // Return hooks

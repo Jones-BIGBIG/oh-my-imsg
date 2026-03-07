@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] - 2025-02-23
 
+## [1.0.1] - 2026-03-07
+
+### Fixed
+- Fixed JSON parsing bug: removed erroneous JSONC comment stripping that broke URLs containing `//` (e.g., `https://api...`)
+- Fixed config reload on `i-start` to properly load LLM settings
+- Added LLM config parameters to `i-config` tool (`llmBaseURL`, `llmApiKey`, `llmModel`)
+
+
+
 ### Added
 - Initial release of oh-my-imsg for OpenCode
 - Shell command execution with `$` prefix (e.g., `$ ls -la`, `$ pwd`)

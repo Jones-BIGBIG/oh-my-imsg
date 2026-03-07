@@ -1,6 +1,6 @@
 {
   "name": "oh-my-imsg",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "oh-my-imsg - iMessage remote control plugin for OpenCode",
   "type": "module",
   "main": "dist/index.js",
